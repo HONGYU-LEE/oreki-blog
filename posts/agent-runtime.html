@@ -1,11 +1,57 @@
 <!--
-{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","容错","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
+{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
 -->
 <p>一个 Agent 正在仓库里修改代码。它跑完了测试，准备提交补丁。这时容器突然消失了。换一台机器继续执行，究竟能接上哪一步？</p>
 <p>这个问题能帮我们读懂 Anthropic 的 Managed Agents。把所有东西都放在一个容器里时，工具可以直接访问本地文件，但容器一旦丢失，会话进度和工作目录也可能一起消失。</p>
 <h2>谁负责记住进度？</h2>
 <p>Anthropic 把运行时拆成三部分。Claude 和 Harness 组成大脑，负责决策和调度工具。沙箱和其他工具是手，负责执行动作。Session 独立保存会话事件，记录已经发生的事情。</p>
 <p>把 Harness 移到容器外，只解决了沙箱故障的问题。把 Session 再从 Harness 中拆出来，新的 Harness 才能接管旧任务。这就是「手脑分离」之外值得单独记住的一步。</p>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 220" role="img" aria-label="Managed Agents 三层解耦架构图：Session、Brain 与 Hands">
+  <defs>
+    <marker id="arr-rt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-rt-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect x="16" y="28" width="180" height="114" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+  <text x="106" y="52" text-anchor="middle" font-size="11" font-family="var(--mono)" font-weight="600" fill="var(--accent)">SESSION</text>
+  <text x="106" y="75" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">外置事件日志</text>
+  <text x="106" y="99" text-anchor="middle" font-size="12" fill="var(--muted)">保存消息与工具记录</text>
+  <text x="106" y="120" text-anchor="middle" font-size="12" fill="var(--muted)">独立于 Harness 持久存在</text>
+
+  <rect x="250" y="28" width="180" height="114" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+  <text x="340" y="52" text-anchor="middle" font-size="11" font-family="var(--mono)" font-weight="600" fill="var(--muted)">BRAIN</text>
+  <text x="340" y="75" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">Claude + Harness</text>
+  <text x="340" y="99" text-anchor="middle" font-size="12" fill="var(--muted)">决策与调度工具</text>
+  <text x="340" y="120" text-anchor="middle" font-size="12" fill="var(--muted)">运行在容器之外</text>
+
+  <rect x="484" y="28" width="180" height="114" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="574" y="52" text-anchor="middle" font-size="11" font-family="var(--mono)" font-weight="600" fill="var(--muted)">HANDS</text>
+  <text x="574" y="75" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">Sandbox / Tools</text>
+  <text x="574" y="99" text-anchor="middle" font-size="12" fill="var(--muted)">读写文件与执行命令</text>
+  <text x="574" y="120" text-anchor="middle" font-size="12" fill="var(--muted)">可随时销毁并重建</text>
+
+  <line x1="250" y1="68" x2="201" y2="68" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-rt)"/>
+  <text x="223" y="61" text-anchor="middle" font-size="11" fill="var(--accent)">写事件</text>
+  <line x1="196" y1="104" x2="245" y2="104" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-rt-m)"/>
+  <text x="223" y="120" text-anchor="middle" font-size="11" fill="var(--muted)">按位重读</text>
+
+  <line x1="430" y1="68" x2="479" y2="68" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-rt)"/>
+  <text x="457" y="61" text-anchor="middle" font-size="11" fill="var(--accent)">调工具</text>
+  <line x1="484" y1="104" x2="435" y2="104" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-rt-m)"/>
+  <text x="457" y="120" text-anchor="middle" font-size="11" fill="var(--muted)">结果 / 错误</text>
+
+  <rect x="92" y="168" width="236" height="32" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+  <text x="210" y="188" text-anchor="middle" font-size="12" fill="var(--ink)">Harness 宕机 → 新实例按 ID 读日志接管</text>
+
+  <rect x="352" y="168" width="236" height="32" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+  <text x="470" y="188" text-anchor="middle" font-size="12" fill="var(--ink)">Sandbox 宕机 → Harness 请求新容器</text>
+</svg>
+<figcaption>手脑分离再叠加 Session 外置后，Harness 与 Sandbox 都可以独立失效并恢复。</figcaption>
+</figure>
 <h2>模拟一次故障</h2>
 <p>假设「测试通过」已经写入会话日志，补丁仍在沙箱的临时目录里。切换下面的故障点，观察恢复结果。</p>
 <div class="demo" id="failure">

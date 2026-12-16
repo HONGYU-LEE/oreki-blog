@@ -1,5 +1,5 @@
 <!--
-{"title":"Always-on Agent 的休眠唤醒与跨会话记忆","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory","异步架构","Anthropic"],"description":"拆解 Anthropic 常驻 Agent 的五个核心组件，看看它如何在休眠与唤醒之间持续推进任务。","image":"hourglass.svg"}
+{"title":"Always-on Agent 的休眠唤醒与跨会话记忆","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory","Anthropic"],"description":"拆解 Anthropic 常驻 Agent 的五个核心组件，看看它如何在休眠与唤醒之间持续推进任务。","image":"hourglass.svg"}
 -->
 <p>凌晨三点收到告警 webhook，早上八点定时任务到点，九点用户又在对话框连发了三条消息。如果一个 Agent 要跨天接住这些异步事件，它底层真的一直在运行吗？</p>
 <p>恰恰相反。Anthropic 的 <em>Building always-on agents</em> 指出，「一直在线」只是用户看到的体验。底层仍是普通的 Agent 循环，只不过绝大多数时间都在休眠、不消耗 token，由外部事件唤醒后跑完一次短暂的 run，保存状态，再回到休眠。</p>
@@ -7,6 +7,60 @@
 <p><strong>Inbox 与 Timers 负责唤醒。</strong>所有 webhook 和用户消息都先写入持久化的事件队列（Inbox），由单个 Worker 顺序消费、去重并合并连续消息，避免并发冲突或崩溃丢事件。一次性跟进和周期任务单独存在 Timers 表里，由调度器轮询，到点后同样往 Inbox 写一条事件，而不直接调模型。</p>
 <p><strong>Memory 负责跨会话衔接。</strong>单个 Session 迟早会压缩或重置，因此需要持久化的文件目录保存外部查不到的上下文：用户指令、偏好笔记、已发送记录和任务进度；其他系统里已有的数据只存引用即可。为了控制每次唤醒的上下文开销，启动时只加载指令和索引，细节按需读取，并配合 Prompt Caching 降低成本。</p>
 <p><strong>Permissions 与 Outbox 负责安全与输出。</strong>无人值守时，凭证由外部代理在请求发出前注入，不暴露给运行环境；高风险操作由分类器拦截，需要人工确认的调用则直接挂起——结束当前 run 并保存 Session，等用户确认后再作为新事件入队恢复，期间不阻塞 Worker。结果不必流式输出，run 结束时按需写入 Outbox 异步发送，也可以静默结束。</p>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 248" role="img" aria-label="Always-on Agent 休眠唤醒闭环架构图：Timers、Inbox、Worker、Memory、Permissions 与 Outbox">
+  <defs>
+    <marker id="arr-ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ao-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect x="16" y="20" width="126" height="46" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
+  <text x="79" y="40" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">Webhook / 用户</text>
+  <text x="79" y="56" text-anchor="middle" font-size="11" fill="var(--muted)">外部异步事件</text>
+
+  <rect x="16" y="84" width="126" height="54" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
+  <text x="79" y="106" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">Timers</text>
+  <text x="79" y="124" text-anchor="middle" font-size="11" fill="var(--muted)">follow-up / schedule</text>
+
+  <rect x="184" y="34" width="110" height="90" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+  <text x="239" y="60" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">Inbox</text>
+  <text x="239" y="82" text-anchor="middle" font-size="11" fill="var(--muted)">持久化事件队列</text>
+  <text x="239" y="102" text-anchor="middle" font-size="11" fill="var(--accent)">去重 · 合批</text>
+
+  <rect x="338" y="16" width="184" height="130" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+  <text x="430" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">单 Worker · 短暂 Run</text>
+  <rect x="352" y="49" width="156" height="38" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+  <text x="430" y="65" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">Memory</text>
+  <text x="430" y="80" text-anchor="middle" font-size="10.5" fill="var(--muted)">指令 · 笔记 · 任务进度</text>
+  <rect x="352" y="96" width="156" height="38" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+  <text x="430" y="112" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ink)">Permissions</text>
+  <text x="430" y="127" text-anchor="middle" font-size="10.5" fill="var(--muted)">凭证代理 · 分类器 · 挂起</text>
+
+  <rect x="564" y="34" width="100" height="90" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
+  <text x="614" y="60" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">Outbox</text>
+  <text x="614" y="82" text-anchor="middle" font-size="11" fill="var(--muted)">异步发送结果</text>
+  <text x="614" y="102" text-anchor="middle" font-size="11" fill="var(--muted)">或静默结束</text>
+
+  <path d="M142 43 H162 V64 H179" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ao)"/>
+  <path d="M142 111 H162 V96 H179" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ao)"/>
+  <line x1="294" y1="79" x2="333" y2="79" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ao)"/>
+  <text x="316" y="70" text-anchor="middle" font-size="11" fill="var(--accent)">唤醒</text>
+  <line x1="522" y1="79" x2="559" y2="79" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ao)"/>
+  <text x="543" y="70" text-anchor="middle" font-size="11" fill="var(--accent)">输出</text>
+
+  <path d="M396 146 V182 H79 V143" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#arr-ao-m)"/>
+  <rect x="172" y="169" width="144" height="22" rx="4" fill="var(--surface)"/>
+  <text x="244" y="184" text-anchor="middle" font-size="11" fill="var(--muted)">设置 follow-up 定时</text>
+
+  <path d="M614 124 V224 H239 V129" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#arr-ao-m)"/>
+  <rect x="330" y="211" width="206" height="22" rx="4" fill="var(--surface)"/>
+  <text x="433" y="226" text-anchor="middle" font-size="11" fill="var(--muted)">用户回复 / 审批确认 → 重新入队</text>
+</svg>
+<figcaption>所有触发源都经 Inbox 串行唤醒单个 Worker；run 结束后保存状态并回到休眠（0 token），用户回复与定时任务再驱动下一轮循环。</figcaption>
+</figure>
 <h2>模拟一次唤醒</h2>
 <p>切换下面三种场景，看看各组件如何配合。</p>
 <div class="demo" id="cycle">

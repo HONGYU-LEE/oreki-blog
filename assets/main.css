@@ -224,6 +224,26 @@ a.topic:hover { text-decoration: underline; text-underline-offset: 4px; }
 .prose img, .prose video { max-width: 100%; height: auto; }
 .prose figure, .prose blockquote { margin-inline: 0; }
 .prose figcaption { margin-top: .45rem; color: var(--muted); font-size: .9rem; }
+.prose figure.diagram-box {
+  margin-block: 1.5rem;
+  padding: 1rem 1.05rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.prose svg.diagram {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  font-family: var(--sans);
+}
+.prose figure.diagram-box figcaption {
+  margin-top: .65rem;
+  color: var(--muted);
+  font-size: .85rem;
+  line-height: 1.55;
+}
 .prose blockquote { padding-inline-start: 1rem; border-inline-start: 3px solid var(--accent); color: var(--muted); }
 .prose hr { border: 0; border-block-start: 1px solid var(--line); margin-block: 2rem; }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92rem; }
