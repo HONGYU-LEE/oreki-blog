@@ -2,11 +2,25 @@
 {"title":"容器资源上限如何影响 Agent 评测分数","date":"2026-12-16","category":"Agent Infra","tags":["Eval","Sandbox","Anthropic"],"description":"拆解 Anthropic 对编码 Agent 评测噪声的实验，看看容器资源限制如何影响 benchmark 分数。","image":"servers.svg"}
 -->
 <p>两个编码 Agent 在榜单上相差 2 个百分点，这到底是模型能力的差距，还是评测环境的差距？</p>
-<p>静态评测只给输出打分，但 SWE-bench、Terminal-Bench 这类 Agent 评测要在容器里写代码、装依赖、跑测试，运行环境本身就是考题的一部分。Anthropic 固定同一个模型、同一个 Harness 和同一套题，仅调整容器资源上限，就在 Terminal-Bench 2.0 上跑出了 6 个百分点的差距（<code>p &lt; 0.01</code>）。</p>
+<p>静态评测只给输出打分，但 SWE-bench、Terminal-Bench 这类 Agent 评测要在容器里写代码、装依赖、跑测试，运行环境本身就是考题的一部分。Anthropic 固定同一个模型、同一个 Harness 和同一套题，仅调整容器资源上限，在 Terminal-Bench 2.0 上得到了这组关键数字：</p>
+<div class="metrics" aria-label="Terminal-Bench 2.0 核心实验数据">
+  <div class="metric"><strong>5.8% → 2.1%</strong><span>1x 到 3x 环境错误率</span></div>
+  <div class="metric"><strong>+6 个百分点</strong><span>1x 到不设上限通过率</span></div>
+  <div class="metric"><strong>&lt; 3 个百分点</strong><span>未对齐配置需谨慎看待</span></div>
+</div>
 <h2>加资源为什么会改变分数？</h2>
-<p>问题起初出现在复现阶段：Anthropic 在 GKE 上把每题的推荐配置同时设为容器的 <code>requests</code> 和 <code>limits</code>（1x 严格限制），没有给瞬时峰值留缓冲，结果约 6% 的任务因 Pod 报错或 OOM 中止；而官方榜单所用的沙箱允许短时超用，稳定性更高。</p>
-<p>团队随后测试了从 1x 到不设上限的六档配置，发现存在明显的分界线。从 1x 放到 3x 时，环境错误率从 5.8% 降到 2.1%（<code>p &lt; 0.001</code>），但通过率变化仍在统计噪声内（<code>p = 0.40</code>）——这一段主要消除瞬时峰值引发的 OOM，并没有把题变简单。</p>
-<p>超过 3x 后，环境错误率只再降 1.6 个百分点（到 0.5%），通过率却跳升近 4 个百分点，累计高出 1x 整整 6 个百分点。比如 <code>bn-fit-modify</code> 这道题，有些模型默认先装 <code>pandas</code>、<code>scikit-learn</code> 等重依赖，紧限额下装包阶段就会 OOM；而改用标准库手写的轻量方案在 1x 下就能通过。配额够大时，重依赖和大内存测试这类解法才跑得通。</p>
+<p>排查始于复现分差：Anthropic 最初在 GKE 上把每题推荐配置同时设为 <code>requests</code> 和 <code>limits</code>（1x 严格限制），没有峰值缓冲，约 6% 任务死于 Pod 报错或 OOM；而官方榜单所用 Sandbox 允许短时超用。测试从 1x 到不设上限的六档配置后，出现了清晰的分界线：</p>
+<div class="cards">
+  <div class="card">
+    <h3>阶段一：1x → 3x（修稳定性）</h3>
+    <p>环境错误率从 5.8% 降到 2.1%（<code>p &lt; 0.001</code>），但通过率变化仍在统计噪声内（<code>p = 0.40</code>）。这一段主要消除瞬时峰值引发的 OOM，并没有把题变简单。</p>
+  </div>
+  <div class="card">
+    <h3>阶段二：3x → 不设上限（改考题）</h3>
+    <p>环境错误率只再降 1.6 个百分点（到 0.5%），通过率却跳升近 4 个百分点，累计高出 1x 整整 6 个百分点（<code>p &lt; 0.01</code>）。大内存开始解锁重依赖安装与大内存测试等策略。</p>
+  </div>
+</div>
+<blockquote>不同模型默认偏好的解法不同，资源上限会直接决定哪类策略能跑通——把结果压成单一分数却不披露配置，外界无法区分是能力更强还是刚好匹配了容器配额。</blockquote>
 <figure class="diagram-box">
 <svg class="diagram" viewBox="0 0 680 262" role="img" aria-label="Terminal-Bench 2.0 两段走势图：环境错误率从 5.8% 降至 2.1% 再至 0.5%，通过率在 3x 后显著跃升至 +6 个百分点">
   <line x1="60" y1="20" x2="86" y2="20" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/>
@@ -51,19 +65,19 @@
 </svg>
 <figcaption>Terminal-Bench 2.0 实测两段走势示意（非等比坐标）：1x 到 3x 主要压低环境错误率，跨过 3x 后额外内存开始明显拉高通过率。</figcaption>
 </figure>
-<h2>切换配置，看误差来自哪一层</h2>
-<p>对比 Terminal-Bench 2.0 的三档配置，观察环境错误与任务通过率的不同变化。</p>
+<h2>切换任务策略，看限额如何偏袒解法</h2>
+<p>原文给出了几类典型任务，切换下方策略观察它们在不同资源上限下的命运。</p>
 <div class="demo" id="noise">
-<button type="button" aria-pressed="true">1x（requests = limits）</button><button type="button" aria-pressed="false">3x 缓冲上限</button><button type="button" aria-pressed="false">不设上限</button>
-<output aria-live="polite">环境错误率 5.8%。容器没有峰值缓冲，瞬时内存抖动就会触发 OOM。不过被中止的任务大多本身也没走对方向。</output>
+<button type="button" aria-pressed="true">重依赖方案（bn-fit-modify）</button><button type="button" aria-pressed="false">轻量标准库方案（bn-fit-modify）</button><button type="button" aria-pressed="false">高内存编译与建模</button>
+<output aria-live="polite">模型默认先安装 pandas、networkx、scikit-learn 等数据科学栈。紧限额（1x）下装包阶段就会 OOM，连一行解题代码都没写就出局；放宽上限后这套解法才能顺利跑通。</output>
 </div>
 <script>
 {
  const demo=document.getElementById('noise'),buttons=demo.querySelectorAll('button');
  const messages=[
    demo.querySelector('output').textContent,
-   '环境错误率降至 2.1%（降幅约三分之二），但通过率仍在噪声范围内。这是推荐的校准点：既稳定了环境，又没有放松题目的资源约束。',
-   '环境错误率降至 0.5%，通过率较 1x 累计提升 6 个百分点。大内存开始解锁重依赖安装和内存密集型测试，实质上改变了评测考察的策略。'
+   '绕开重依赖，只用 Python 标准库手写贝叶斯网络拟合逻辑。在 1x 紧限额下就能稳稳过关；但在宽松限额下，它相对重依赖方案的优势会被抹平。',
+   '像 rstan-to-pystan、compile-compcert 这类任务本身吃内存。超过 3x 后，容器不再被杀，Agent 也能放开起子进程和跑内存密集型测试，通过率明显跃升。'
  ];
  buttons.forEach((b,i)=>b.onclick=()=>{
    buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
@@ -72,6 +86,13 @@
 }
 </script>
 <h2>评测与读榜该注意什么？</h2>
-<p>这种影响不只出现在 Terminal-Bench。团队在 SWE-bench（227 题、每题 10 次采样）上把内存从 1x 放到 5x，分数同样单调上升了 1.54 个百分点；此外超时设置、并发负载乃至不同时段的 API 延迟波动，都可能混入最终分数。因此 Anthropic 建议每题分别声明预留配额与更高的硬上限，通过实验校准倍率，并将环境配置写入评测报告。</p>
-<p>对看榜单的人来说，在环境配置未对齐之前，<strong>低于 3 个百分点</strong>的分差都应保持谨慎——常规资源波动接近 2 个百分点，且直接叠加在 1 到 2 个百分点的抽样误差之上。需要注意的是，这项实验只在多款 Claude 模型上复现过，3x 也只是 Terminal-Bench 2.0 上的经验值，换一套基准仍需重新标定。</p>
+<ul>
+  <li><strong>不止 Terminal-Bench</strong>：在 SWE-bench（227 题 × 10 次采样）上将内存从 1x 放到 5x，通过率同样单调上升 1.54 个百分点；超时、并发和不同时段的 API 延迟也会混入噪声。</li>
+  <li><strong>拆开预留与硬上限</strong>：每题应分别声明预留资源（<code>requests</code>）与更高的硬限制（<code>limits</code>），通过实验校准倍率，并将环境配置写入评测报告。</li>
+  <li><strong>读榜留出噪声余量</strong>：环境未对齐前，低于 3 个百分点的分差都需谨慎——常规资源波动接近 2 个百分点，且直接叠加在 1–2 个百分点的抽样误差之上。</li>
+</ul>
+<div class="callout">
+  <p class="callout-title">实验边界</p>
+  <p>该实验目前仅在多款 Claude 模型上复现（方向一致、幅度各异），尚未在非 Claude 模型上严格验证；3x 也只是 Terminal-Bench 2.0 的经验校准值，换一套基准仍需重新标定。</p>
+</div>
 <p>原文链接 · <a href="https://www.anthropic.com/research/infrastructure-noise">Quantifying infrastructure noise in agentic coding evals</a></p>
