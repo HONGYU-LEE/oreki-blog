@@ -7,7 +7,7 @@ $('#theme').onclick=()=>{
 const dialog=$('dialog'), input=dialog.querySelector('input'),results=$('#results');
 function search(){
   const query=input.value.toLowerCase().trim().split(/\s+/);
-  const filtered=window.notes.filter(a=>query.every(q=>[a.title,a.category,a.description,a.text].join(' ').toLowerCase().includes(q)));
+  const filtered=window.notes.filter(a=>query.every(q=>[a.title,a.category,...(a.tags||[]),a.description,a.text].join(' ').toLowerCase().includes(q)));
   results.replaceChildren();
   for(const a of filtered){
     const link=document.createElement('a'), description=document.createElement('small');
@@ -31,20 +31,58 @@ document.addEventListener('keydown',e=>{
 });
 const select=$('#category');
 if(select){
-  function filter(){
-    document.querySelectorAll('.entry').forEach(card=>card.hidden=!!select.value&&card.dataset.category!==select.value);
-  }
-  function loadFilter(){
-    const cat=new URL(location.href).searchParams.get('category');
-    select.value=[...select.options].some(o=>o.value===cat)?cat:'';
-    filter();
-  }
-  select.onchange=()=>{
-    filter();
+  const tagBar=$('.tag-bar');
+  const tagButtons=[...document.querySelectorAll('.tag-bar .tag')];
+  const entryTags=[...document.querySelectorAll('.entry .tag[data-tag]')];
+  const entries=[...document.querySelectorAll('.entry')];
+  const emptyFeed=$('#empty-feed');
+  const resetBtn=$('#reset-filter');
+  const validTags=new Set(tagButtons.map(b=>b.dataset.tag).filter(Boolean));
+  let activeTag='';
+  function syncUrl(){
     const url=new URL(location.href);
     if(select.value)url.searchParams.set('category',select.value);else url.searchParams.delete('category');
+    if(activeTag)url.searchParams.set('tag',activeTag);else url.searchParams.delete('tag');
     try{history.replaceState(null,'',url)}catch{}
-  };
+  }
+  function filter(){
+    let visible=0;
+    for(const card of entries){
+      let tags=[];
+      try{tags=JSON.parse(card.dataset.tags||'[]')}catch{}
+      const catOk=!select.value||card.dataset.category===select.value;
+      const tagOk=!activeTag||tags.includes(activeTag);
+      const show=catOk&&tagOk;
+      card.hidden=!show;
+      if(show)visible++;
+    }
+    for(const b of tagButtons)b.setAttribute('aria-pressed',String(b.dataset.tag===activeTag));
+    for(const a of entryTags)a.dataset.active=String(!!activeTag&&a.dataset.tag===activeTag);
+    if(emptyFeed)emptyFeed.hidden=visible>0;
+  }
+  function setTag(tag){
+    activeTag=tag&&tag===activeTag?'':(validTags.has(tag)?tag:'');
+    filter();
+    syncUrl();
+  }
+  function loadFilter(){
+    const params=new URL(location.href).searchParams;
+    const cat=params.get('category');
+    const tag=params.get('tag')||'';
+    select.value=[...select.options].some(o=>o.value===cat)?cat:'';
+    activeTag=validTags.has(tag)?tag:'';
+    filter();
+  }
+  select.onchange=()=>{filter();syncUrl()};
+  if(tagBar){
+    for(const b of tagButtons)b.onclick=()=>setTag(b.dataset.tag);
+  }
+  for(const a of entryTags){
+    a.onclick=e=>{e.preventDefault();setTag(a.dataset.tag)};
+  }
+  if(resetBtn){
+    resetBtn.onclick=()=>{select.value='';activeTag='';filter();syncUrl()};
+  }
   loadFilter();addEventListener('pageshow',loadFilter);
 }
 

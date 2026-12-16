@@ -14,6 +14,8 @@ const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
   if(!/^\d{4}-\d{2}-\d{2}$/.test(a.date)||new Date(a.date).toISOString().slice(0,10)!==a.date)throw Error('Invalid date in '+file);
   a.image=a.image||'terminal.svg';
   if(!/^[\w.-]+$/.test(a.image)||!existsSync('assets/'+a.image))throw Error('Missing image '+a.image);
+  if(a.tags!==undefined&&!Array.isArray(a.tags))throw Error('Invalid tags in '+file);
+  a.tags=[...new Set((a.tags||[]).map(t=>String(t).trim()).filter(Boolean))];
   a.body=raw.slice(meta[0].length).trim().replaceAll('{{media}}',()=>esc(mediaBase));
   a.text=a.body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
   a.minutes=Math.max(1,Math.ceil(a.text.length/320));
@@ -22,7 +24,7 @@ const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
 rmSync('dist',{recursive:true,force:true});
 mkdirSync('dist/posts',{recursive:true});cpSync('assets','dist/assets',{recursive:true});
 const save=(file,s)=>writeFileSync('dist/'+file,s);
-const paths={search:'<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',moon:'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',close:'<path d="m5 5 14 14M19 5 5 19"/>',down:'<path d="m6 9 6 6 6-6"/>'};
+const paths={search:'<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',moon:'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l-1-1"/>',close:'<path d="m5 5 14 14M19 5 5 19"/>',down:'<path d="m6 9 6 6 6-6"/>'};
 const icon=k=>`<svg aria-hidden="true" class="${k}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[k]}</svg>`;
 const date=a=>`<time datetime="${a.date}">${a.date}</time>`;
 const meta=(a, categoryLink=false)=>`<div class="meta">
@@ -31,6 +33,7 @@ const meta=(a, categoryLink=false)=>`<div class="meta">
     : `<span class="topic">${esc(a.category)}</span>`}
   ${date(a)}<span>${a.minutes} 分钟阅读</span>
 </div>`;
+const tagList=(tags,base='./')=>tags.length?`<div class="tags" aria-label="文章标签">${tags.map(t=>`<a class="tag" data-tag="${esc(t)}" href="${base}index.html?tag=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</div>`:'';
 const page=(active,title,body,desc=site.subtitle,base='./')=>`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · ${esc(site.name)}</title><meta name="description" content="${esc(desc)}">
@@ -41,10 +44,12 @@ const page=(active,title,body,desc=site.subtitle,base='./')=>`<!doctype html>
 <nav>${[['index','首页'],['archive','归档'],['about','关于']].map(([key,label])=>`<a href="${base}${key}.html" ${active===key?'aria-current="page"':''}>${label}</a>`).join('')}</nav>
 <div class="actions"><button id="search" aria-label="搜索文章" title="搜索文章 (/)">${icon('search')}</button><button id="theme" aria-label="切换深浅主题">${icon('moon')}${icon('sun')}</button></div></div></header>
 <main id="content">${body}</main><footer class="site-footer"><div class="wrap">© ${new Date().getUTCFullYear()} ${esc(site.name)}</div></footer>
-<dialog aria-label="搜索文章"><div class="searchbar">${icon('search')}<input type="search" placeholder="搜索标题、分类或正文" aria-label="搜索标题、分类或正文" autofocus><button id="close" aria-label="关闭搜索">${icon('close')}</button></div><div id="results" aria-live="polite"></div></dialog>
+<dialog aria-label="搜索文章"><div class="searchbar">${icon('search')}<input type="search" placeholder="搜索标题、分类、标签或正文" aria-label="搜索标题、分类、标签或正文" autofocus><button id="close" aria-label="关闭搜索">${icon('close')}</button></div><div id="results" aria-live="polite"></div></dialog>
 </body></html>`;
-save('assets/index.js','window.notes='+JSON.stringify(articles.map(({title,category,text,description,file})=>({title,category,text,description,file})))+';');
+save('assets/index.js','window.notes='+JSON.stringify(articles.map(({title,category,tags,text,description,file})=>({title,category,tags,text,description,file})))+';');
 const cats=[...new Set(articles.map(a=>a.category))];
+const tagCounts=[...articles.reduce((m,a)=>{for(const t of a.tags)m.set(t,(m.get(t)||0)+1);return m;},new Map())]
+  .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'zh-CN'));
 save('index.html',page('index',site.title,`<section class="wrap home-intro">
   <h1>${esc(site.title)}</h1>
   <p>${esc(site.subtitle)}</p>
@@ -57,13 +62,19 @@ save('index.html',page('index',site.title,`<section class="wrap home-intro">
       ${cats.map(c=>`<option>${esc(c)}</option>`).join('')}
     </select>${icon('down')}</label>
   </div>
-  ${articles.map(a=>`<article class="entry" data-category="${esc(a.category)}">
-    <a href="posts/${a.file}">
+  ${tagCounts.length?`<div class="tag-bar" role="group" aria-label="按标签筛选">
+    <button type="button" class="tag" data-tag="" aria-pressed="true">全部标签</button>
+    ${tagCounts.map(([t,n])=>`<button type="button" class="tag" data-tag="${esc(t)}" aria-pressed="false">#${esc(t)}<span>${n}</span></button>`).join('')}
+  </div>`:''}
+  ${articles.map(a=>`<article class="entry" data-category="${esc(a.category)}" data-tags="${esc(JSON.stringify(a.tags))}">
+    <a class="entry-link" href="posts/${a.file}">
       ${meta(a)}
       <h3>${esc(a.title)}</h3>
       <p>${esc(a.description)}</p>
     </a>
+    ${tagList(a.tags,'./')}
   </article>`).join('')}
+  <p id="empty-feed" class="empty-feed" hidden>没有匹配当前筛选条件的文章。<button type="button" id="reset-filter">清除筛选</button></p>
 </section>`));
 const years=[...new Set(articles.map(a=>a.date.slice(0,4)))];
 save('archive.html',page('archive','文章归档',`<section class="wrap document">
@@ -79,6 +90,10 @@ save('about.html',page('about','关于',`<section class="wrap document">
   ${cats.map(c=>`<a class="row" href="index.html?category=${encodeURIComponent(c)}">
     ${esc(c)}<span>${articles.filter(a=>a.category===c).length} 篇</span>
   </a>`).join('')}
+  ${tagCounts.length?`<h2>标签</h2>
+  <div class="tags about-tags">
+    ${tagCounts.map(([t,n])=>`<a class="tag" href="index.html?tag=${encodeURIComponent(t)}">#${esc(t)}<span>${n}</span></a>`).join('')}
+  </div>`:''}
 </section>`));
 for (const a of articles) {
   const full=/^(?:<!doctype\s+html|<html\b)/i.test(a.body);
@@ -88,6 +103,7 @@ for (const a of articles) {
         <h1>${esc(a.title)}</h1>
         <p class="article-summary">${esc(a.description)}</p>
         ${meta(a,true)}
+        ${tagList(a.tags,'../')}
       </header>
       <div class="article-layout">
         <aside class="article-toc" aria-label="文章目录" hidden>

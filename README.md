@@ -10,18 +10,18 @@
 
 ## 新增文章
 
-在 `posts/` 新建英文或数字文件名，例如 `example.html`。以 JSON 注释开头，后面直接写正文。
+在 `posts/` 新建英文或数字文件名，例如 `example.html`（也可以直接复制 `templates/post.html`，写作风格与用词约定见 `WRITING.md`）。以 JSON 注释开头，后面直接写正文。
 
 ```html
 <!--
-{"title":"我的第一篇笔记","date":"2026-12-16","category":"工程实践","description":"文章摘要","image":"terminal.svg","draft":true}
+{"title":"我的第一篇笔记","date":"2026-12-16","category":"工程实践","tags":["Runtime","Sandbox"],"description":"文章摘要","image":"terminal.svg","draft":true}
 -->
 <p>这里是正文。</p>
 <h2>示例</h2>
 <img src="{{media}}example.webp" loading="lazy" alt="队列长度随时间变化的示意图">
 ```
 
-将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
+将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。`tags` 为可选字符串数组，用于首页标签筛选、文章页标签展示、关于页汇总和全文搜索。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
 
 封面图使用 `assets/` 下的文件名，内置 terminal.svg、hourglass.svg、servers.svg。修改 `site.json` 可替换站名、简介和媒体地址。
 
