@@ -1,0 +1,108 @@
+import {readFileSync,writeFileSync,readdirSync,rmSync,cpSync,mkdirSync,existsSync} from 'node:fs';
+const read=f=>readFileSync(f,'utf8');
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const site=JSON.parse(read('site.json'));
+const mediaBase=site.mediaBase||'../assets/images/';
+if(!mediaBase.endsWith('/')||!(mediaBase==='../assets/images/'||/^https:\/\//.test(mediaBase)))throw Error('Invalid mediaBase');
+const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
+  if(!/^[\w-]+\.html$/.test(file))throw Error('Use an ASCII slug for '+file);
+  const raw=read('posts/'+file);
+  const meta=raw.match(/^\s*<!--\s*([\s\S]+?)\s*-->/);
+  if(!meta)throw Error('Missing metadata in '+file);
+  const a=JSON.parse(meta[1]);
+  for(const key of ['date','title','description','category'])if(!a[key])throw Error('Missing '+key+' in '+file);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(a.date)||new Date(a.date).toISOString().slice(0,10)!==a.date)throw Error('Invalid date in '+file);
+  a.image=a.image||'terminal.svg';
+  if(!/^[\w.-]+$/.test(a.image)||!existsSync('assets/'+a.image))throw Error('Missing image '+a.image);
+  a.body=raw.slice(meta[0].length).trim().replaceAll('{{media}}',()=>esc(mediaBase));
+  a.text=a.body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+  a.minutes=Math.max(1,Math.ceil(a.text.length/320));
+  return {...a,file};
+}).filter(a=>!a.draft).sort((a,b)=>b.date.localeCompare(a.date)||a.file.localeCompare(b.file));
+rmSync('dist',{recursive:true,force:true});
+mkdirSync('dist/posts',{recursive:true});cpSync('assets','dist/assets',{recursive:true});
+const save=(file,s)=>writeFileSync('dist/'+file,s);
+const paths={search:'<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',moon:'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>',close:'<path d="m5 5 14 14M19 5 5 19"/>',down:'<path d="m6 9 6 6 6-6"/>'};
+const icon=k=>`<svg aria-hidden="true" class="${k}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[k]}</svg>`;
+const date=a=>`<time datetime="${a.date}">${a.date}</time>`;
+const meta=(a, categoryLink=false)=>`<div class="meta">
+  ${categoryLink
+    ? `<a class="topic" href="../index.html?category=${encodeURIComponent(a.category)}">${esc(a.category)}</a>`
+    : `<span class="topic">${esc(a.category)}</span>`}
+  ${date(a)}<span>${a.minutes} 分钟阅读</span>
+</div>`;
+const page=(active,title,body,desc=site.subtitle,base='./')=>`<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · ${esc(site.name)}</title><meta name="description" content="${esc(desc)}">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('notes-theme')||'light'}catch{}</script>
+<link rel="icon" href="${base}assets/mark.svg"><link rel="stylesheet" href="${base}assets/main.css">
+<script defer src="${base}assets/index.js"></script><script defer src="${base}assets/site.js"></script></head>
+<body data-base="${base}"><header class="site-header"><div class="wrap bar"><a class="brand" href="${base}index.html"><span class="brand-mark" aria-hidden="true">&gt;_</span>${esc(site.name)}</a>
+<nav>${[['index','首页'],['archive','归档'],['about','关于']].map(([key,label])=>`<a href="${base}${key}.html" ${active===key?'aria-current="page"':''}>${label}</a>`).join('')}</nav>
+<div class="actions"><button id="search" aria-label="搜索文章" title="搜索文章 (/)">${icon('search')}</button><button id="theme" aria-label="切换深浅主题">${icon('moon')}${icon('sun')}</button></div></div></header>
+<main id="content">${body}</main><footer class="site-footer"><div class="wrap">© ${new Date().getUTCFullYear()} ${esc(site.name)}</div></footer>
+<dialog aria-label="搜索文章"><div class="searchbar">${icon('search')}<input type="search" placeholder="搜索标题、分类或正文" aria-label="搜索标题、分类或正文" autofocus><button id="close" aria-label="关闭搜索">${icon('close')}</button></div><div id="results" aria-live="polite"></div></dialog>
+</body></html>`;
+save('assets/index.js','window.notes='+JSON.stringify(articles.map(({title,category,text,description,file})=>({title,category,text,description,file})))+';');
+const cats=[...new Set(articles.map(a=>a.category))];
+save('index.html',page('index',site.title,`<section class="wrap home-intro">
+  <h1>${esc(site.title)}</h1>
+  <p>${esc(site.subtitle)}</p>
+</section>
+<section class="wrap feed" aria-labelledby="latest">
+  <div class="toolbar">
+    <h2 id="latest">最新文章</h2>
+    <label class="category"><select id="category" aria-label="筛选文章分类">
+      <option value="">全部分类</option>
+      ${cats.map(c=>`<option>${esc(c)}</option>`).join('')}
+    </select>${icon('down')}</label>
+  </div>
+  ${articles.map(a=>`<article class="entry" data-category="${esc(a.category)}">
+    <a href="posts/${a.file}">
+      ${meta(a)}
+      <h3>${esc(a.title)}</h3>
+      <p>${esc(a.description)}</p>
+    </a>
+  </article>`).join('')}
+</section>`));
+const years=[...new Set(articles.map(a=>a.date.slice(0,4)))];
+save('archive.html',page('archive','文章归档',`<section class="wrap document">
+  <h1>文章归档</h1>
+  ${years.map(y=>`<h2>${y} 年</h2>${articles.filter(a=>a.date.startsWith(y)).map(a=>`
+    <a class="row" href="posts/${a.file}">${date(a)}<strong>${esc(a.title)}</strong></a>`
+  ).join('')}`).join('')}
+</section>`));
+save('about.html',page('about','关于',`<section class="wrap document">
+  <h1>关于我</h1>
+  <p>${esc(site.about)}</p>
+  <h2>写作主题</h2>
+  ${cats.map(c=>`<a class="row" href="index.html?category=${encodeURIComponent(c)}">
+    ${esc(c)}<span>${articles.filter(a=>a.category===c).length} 篇</span>
+  </a>`).join('')}
+</section>`));
+for (const a of articles) {
+  const full=/^(?:<!doctype\s+html|<html\b)/i.test(a.body);
+  const article=`<div class="wrap article-shell">
+    <article>
+      <header class="article-header">
+        <h1>${esc(a.title)}</h1>
+        <p class="article-summary">${esc(a.description)}</p>
+        ${meta(a,true)}
+      </header>
+      <div class="article-layout">
+        <aside class="article-toc" aria-label="文章目录" hidden>
+          <details open>
+            <summary>目录</summary>
+            <ol></ol>
+          </details>
+        </aside>
+        <div class="reading">
+          <div class="prose">${a.body}</div>
+          <footer class="article-footer"><a href="../index.html">返回首页</a></footer>
+        </div>
+      </div>
+    </article>
+  </div>`;
+  save('posts/'+a.file,full?a.body:page('',a.title,article,a.description,'../'));
+}
+console.log('Built',articles.length,'articles.');

@@ -1,0 +1,7 @@
+{
+  "name": "oreki-blog",
+  "mediaBase": "../assets/images/",
+  "title": "技术笔记",
+  "subtitle": "记录 AI Infra、分布式系统与工程实践。",
+  "about": "这里记录我读技术文章、拆解系统设计时遇到的问题。我尤其关注 Agent 如何在不同的执行环境中工作，以及分布式系统在故障和高负载下的行为。"
+}
