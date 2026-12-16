@@ -1,0 +1,32 @@
+<!--
+{"title":"在这里填写一眼看出核心机制或结论的标题","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox"],"description":"一句话说明拆解对象与核心问题。","image":"terminal.svg","draft":true}
+-->
+<p>用 2–3 句具体的工程场景和核心问题开场，避免空泛背景铺垫。</p>
+<p>引出原文与核心判断：这篇文章真正要解决什么问题，最关键的思路是什么。</p>
+<h2>核心机制怎么拆？</h2>
+<p>第一段讲清最关键的架构拆分或实验设计，保留常见的英文技术词（如 Runtime、Sandbox、Memory、Session）。</p>
+<p>第二段讲清各部分的分工、因果关系或关键转折点，去掉支线细节。</p>
+<h2>模拟一次典型场景</h2>
+<p>一句话交代前提条件，引导读者切换下方场景观察行为差异。</p>
+<div class="demo" id="demo-id">
+<button type="button" aria-pressed="true">场景一</button><button type="button" aria-pressed="false">场景二</button><button type="button" aria-pressed="false">场景三</button>
+<output aria-live="polite">场景一的 2–3 句具体推演结果，补充机制而不是复读正文。</output>
+</div>
+<script>
+{
+ const demo=document.getElementById('demo-id'),buttons=demo.querySelectorAll('button');
+ const messages=[
+   demo.querySelector('output').textContent,
+   '场景二的 2–3 句具体推演结果。',
+   '场景三的 2–3 句具体推演结果。'
+ ];
+ buttons.forEach((b,i)=>b.onclick=()=>{
+   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
+   demo.querySelector('output').textContent=messages[i];
+ });
+}
+</script>
+<h2>边界与工程取舍</h2>
+<p>说明这套方案的适用前提或工程边界（如幂等、并发、资源开销），明确区分原文结论与工程延伸。</p>
+<p>如有基准数据，交代测试口径与局限，不夸大原文未承诺的结论。</p>
+<p>原文链接 · <a href="https://example.com">Original Article Title</a></p>
