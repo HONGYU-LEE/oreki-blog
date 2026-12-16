@@ -1,22 +1,59 @@
 <!--
-{"title":"在这里填写一眼看出核心机制或结论的标题","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"一句话说明拆解对象与核心问题。","image":"terminal.svg","draft":true}
+{"title":"在这里填写一眼看出核心机制或结论的标题","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"一句话说明拆解对象与核心问题，术语与正文统一。","image":"terminal.svg","draft":true}
 -->
 <p>用 2–3 句具体的工程场景和核心问题开场，避免空泛背景铺垫。</p>
-<p>引出原文与核心判断：这篇文章真正要解决什么问题，最关键的思路是什么。</p>
-<h2>核心机制怎么拆？</h2>
-<p>第一段讲清最关键的架构拆分或实验设计，保留常见的英文技术词（如 Runtime、Sandbox、Memory、Session）。</p>
-<p>第二段讲清各部分的分工、因果关系或关键转折点，去掉支线细节。</p>
+<!-- 按需保留：关键数字用 metrics，核心判断用 blockquote，不必全塞 -->
+<div class="metrics" aria-label="关键数据">
+  <div class="metric"><strong>指标一</strong><span>简要说明</span></div>
+  <div class="metric"><strong>指标二</strong><span>简要说明</span></div>
+  <div class="metric"><strong>指标三</strong><span>简要说明</span></div>
+</div>
+<!-- 可选：若问题本身复杂，先单列一节讲问题抽象，再开一节讲架构拆解 -->
+<!--
+<h2>常规方案为什么扛不住？</h2>
+<ul>
+  <li><strong>问题一</strong>：只讲问题成因与约束，不混入解法。</li>
+  <li><strong>问题二</strong>：...</li>
+</ul>
+-->
+<h2>核心架构怎么拆解？</h2>
+<table>
+<thead><tr><th>维度 / 模块</th><th>核心职责</th><th>关键机制</th></tr></thead>
+<tbody>
+<tr><td><code>模块 A</code></td><td>职责说明</td><td>机制要点</td></tr>
+<tr><td><code>模块 B</code></td><td>职责说明</td><td>机制要点</td></tr>
+</tbody>
+</table>
+<div class="cards">
+  <div class="card">
+    <h3>方案 / 阶段一</h3>
+    <p>简述核心取舍与实测表现。</p>
+  </div>
+  <div class="card">
+    <h3>方案 / 阶段二</h3>
+    <p>简述核心取舍与实测表现。</p>
+  </div>
+</div>
 <figure class="diagram-box">
 <svg class="diagram" viewBox="0 0 680 200" role="img" aria-label="核心架构或流程示意图">
   <!-- 使用 var(--ink)、var(--muted)、var(--line)、var(--wash)、var(--surface)、var(--accent) 自动适配深浅主题 -->
 </svg>
 <figcaption>一句话说明这张图表达的核心关系或结论。</figcaption>
 </figure>
-<h2>模拟一次典型场景</h2>
-<p>一句话交代前提条件，引导读者切换下方场景观察行为差异。</p>
+<!-- 可选：仅用于收纳次要实现细节，放在对应所属小节内 -->
+<!--
+<details class="fold">
+  <summary>展开看：次要实现细节</summary>
+  <div class="fold-body">
+    <p>把不影响主线理解的补充细节折叠在这里。</p>
+  </div>
+</details>
+-->
+<h2>模拟典型场景</h2>
+<p>一句话交代前提，引导读者切换下方场景观察具体推演或异常处理（不复读正文）。</p>
 <div class="demo" id="demo-id">
 <button type="button" aria-pressed="true">场景一</button><button type="button" aria-pressed="false">场景二</button><button type="button" aria-pressed="false">场景三</button>
-<output aria-live="polite">场景一的 2–3 句具体推演结果，补充机制而不是复读正文。</output>
+<output aria-live="polite">场景一的 2–3 句具体推演结果。</output>
 </div>
 <script>
 {
@@ -32,7 +69,9 @@
  });
 }
 </script>
-<h2>边界与工程取舍</h2>
-<p>说明这套方案的适用前提或工程边界（如幂等、并发、资源开销），明确区分原文结论与工程延伸。</p>
-<p>如有基准数据，交代测试口径与局限，不夸大原文未承诺的结论。</p>
+<h2>工程边界与局限</h2>
+<div class="callout">
+  <p class="callout-title">工程边界</p>
+  <p>说明适用前提、数据口径或局限，明确区分原文结论与工程延伸。</p>
+</div>
 <p>原文链接 · <a href="https://example.com">Original Article Title</a></p>
