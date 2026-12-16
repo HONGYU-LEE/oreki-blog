@@ -1,0 +1,28 @@
+<!--
+{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
+-->
+<p>一个 Agent 正在仓库里修改代码。它跑完了测试，准备提交补丁。这时容器突然消失了。换一台机器继续执行，究竟能接上哪一步？</p>
+<p>这个问题能帮我们读懂 Anthropic 的 Managed Agents。把所有东西都放在一个容器里时，工具可以直接访问本地文件，但容器一旦丢失，会话进度和工作目录也可能一起消失。</p>
+<h2>谁负责记住进度？</h2>
+<p>Anthropic 把运行时拆成三部分。Claude 和 Harness 组成大脑，负责决策和调度工具。沙箱和其他工具是手，负责执行动作。Session 独立保存会话事件，记录已经发生的事情。</p>
+<p>把 Harness 移到容器外，只解决了沙箱故障的问题。把 Session 再从 Harness 中拆出来，新的 Harness 才能接管旧任务。这就是「手脑分离」之外值得单独记住的一步。</p>
+<h2>模拟一次故障</h2>
+<p>假设「测试通过」已经写入会话日志，补丁仍在沙箱的临时目录里。切换下面的故障点，观察恢复结果。</p>
+<div class="demo" id="failure">
+<button type="button" aria-pressed="true">沙箱宕机</button><button type="button" aria-pressed="false">Harness 宕机</button><button type="button" aria-pressed="false">上下文压缩</button>
+<output aria-live="polite">Harness 仍在运行，可以收到工具错误并请求新沙箱。日志保留了测试结果，但若补丁只存在旧磁盘上，还得重新生成补丁并验证。</output>
+</div>
+<script>
+{
+ const demo=document.getElementById('failure'),buttons=demo.querySelectorAll('button');
+ const messages=[demo.querySelector('output').textContent,'新的 Harness 用会话 ID 读取事件日志，找到最后一次测试结果。若原沙箱仍在且可重新连接，可以检查补丁后继续提交。','模型当前看到的摘要可能省略了测试细节。Harness 可以按位置重读会话事件，把需要的测试结果再放回上下文。'];
+ buttons.forEach((b,i)=>b.onclick=()=>{
+   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
+   demo.querySelector('output').textContent=messages[i];
+ });
+}
+</script>
+<h2>有了日志，还需要什么？</h2>
+<p>事件日志能回答「先前做了什么」，文件系统快照或远端仓库才能提供对应的文件内容。若外部提交已成功，但确认事件还没写入，恢复时还要先检查远端结果，避免重复提交。这是从文章推导出的工程问题，原文没有承诺任意操作都能恰好执行一次。</p>
+<p>拆分也改变了首个 token 的等待时间。只要还用不到沙箱，模型就可以先推理。Anthropic 报告其系统的首 token 延迟中位数下降约 60%，P95 下降超过 90%。这组数据衡量的是开始响应的速度，不能直接推算整个任务缩短了多久。</p>
+<p>原文链接 · <a href="https://www.anthropic.com/research/managed-agents">Scaling Managed Agents: Decoupling the brain from the hands</a></p>
