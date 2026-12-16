@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
+{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","容错","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
 -->
 <p>一个 Agent 正在仓库里修改代码。它跑完了测试，准备提交补丁。这时容器突然消失了。换一台机器继续执行，究竟能接上哪一步？</p>
 <p>这个问题能帮我们读懂 Anthropic 的 Managed Agents。把所有东西都放在一个容器里时，工具可以直接访问本地文件，但容器一旦丢失，会话进度和工作目录也可能一起消失。</p>

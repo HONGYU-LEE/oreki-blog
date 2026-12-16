@@ -1,0 +1,33 @@
+<!--
+{"title":"Always-on Agent 的休眠唤醒与跨会话记忆","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory","异步架构","Anthropic"],"description":"拆解 Anthropic 常驻 Agent 的五个核心组件，看看它如何在休眠与唤醒之间持续推进任务。","image":"hourglass.svg"}
+-->
+<p>凌晨三点收到告警 webhook，早上八点定时任务到点，九点用户又在对话框连发了三条消息。如果一个 Agent 要跨天接住这些异步事件，它底层真的一直在运行吗？</p>
+<p>恰恰相反。Anthropic 的 <em>Building always-on agents</em> 指出，「一直在线」只是用户看到的体验。底层仍是普通的 Agent 循环，只不过绝大多数时间都在休眠、不消耗 token，由外部事件唤醒后跑完一次短暂的 run，保存状态，再回到休眠。</p>
+<h2>五个核心组件怎么分工？</h2>
+<p><strong>Inbox 与 Timers 负责唤醒。</strong>所有 webhook 和用户消息都先写入持久化的事件队列（Inbox），由单个 Worker 顺序消费、去重并合并连续消息，避免并发冲突或崩溃丢事件。一次性跟进和周期任务单独存在 Timers 表里，由调度器轮询，到点后同样往 Inbox 写一条事件，而不直接调模型。</p>
+<p><strong>Memory 负责跨会话衔接。</strong>单个 Session 迟早会压缩或重置，因此需要持久化的文件目录保存外部查不到的上下文：用户指令、偏好笔记、已发送记录和任务进度；其他系统里已有的数据只存引用即可。为了控制每次唤醒的上下文开销，启动时只加载指令和索引，细节按需读取，并配合 Prompt Caching 降低成本。</p>
+<p><strong>Permissions 与 Outbox 负责安全与输出。</strong>无人值守时，凭证由外部代理在请求发出前注入，不暴露给运行环境；高风险操作由分类器拦截，需要人工确认的调用则直接挂起——结束当前 run 并保存 Session，等用户确认后再作为新事件入队恢复，期间不阻塞 Worker。结果不必流式输出，run 结束时按需写入 Outbox 异步发送，也可以静默结束。</p>
+<h2>模拟一次唤醒</h2>
+<p>切换下面三种场景，看看各组件如何配合。</p>
+<div class="demo" id="cycle">
+<button type="button" aria-pressed="true">用户连发三条消息</button><button type="button" aria-pressed="false">需要人工审批</button><button type="button" aria-pressed="false">Worker 中途崩溃</button>
+<output aria-live="polite">接口快速写入 Inbox 并返回确认。单个 Worker 拉取待处理事件，合并为一次 run 恢复对应 Session，结合 Memory 统一处理，最后通过 Outbox 回复一次。</output>
+</div>
+<script>
+{
+ const demo=document.getElementById('cycle'),buttons=demo.querySelectorAll('button');
+ const messages=[
+   demo.querySelector('output').textContent,
+   '当前 run 直接结束并保存 Session，把审批请求推给用户。等待期间 Worker 继续处理其他事件；用户确认后，回复作为新事件进入 Inbox，再恢复原 Session 继续执行。',
+   '因为 Inbox 是唯一数据源，未标记完成的事件仍留在表里。新启动的 Worker 会重新拉取该事件并重试，结合 Memory 中已保存的进度继续推进。'
+ ];
+ buttons.forEach((b,i)=>b.onclick=()=>{
+   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
+   demo.querySelector('output').textContent=messages[i];
+ });
+}
+</script>
+<h2>落地时还要注意什么？</h2>
+<p>并非每个项目都要从零搭一套。如果基于 <a href="./agent-runtime.html">Managed Agents</a> 构建，记忆存储、凭证隔离、权限策略和定时调度都可以交给托管层，业务侧主要补齐 Inbox、一次性跟进定时器和按需使用的 Outbox。原文也建议先从单 Agent 起步，等任务复杂度足够高时再拆多 Agent。</p>
+<p>成本下降是这类架构重新可行的前提之一：Anthropic 在一项长程编程基准上测得，Opus 5.5 单任务成本比 Opus 5 低 78%（常规负载约降 40%）。但实际线上费用还取决于唤醒频率与缓存命中率；同时，run 执行中途到达新事件怎么处理、外部调用如何保证幂等，仍需要业务侧明确边界。</p>
+<p>原文链接 · <a href="https://claude.com/resources/articles/building-always-on-agents">Building always-on agents</a></p>
