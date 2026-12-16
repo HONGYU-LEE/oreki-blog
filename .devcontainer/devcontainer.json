@@ -1,0 +1,7 @@
+{
+  "name": "oreki-blog",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "forwardPorts": [4321],
+  "portsAttributes": { "4321": { "label": "Blog preview", "onAutoForward": "openPreview" } },
+  "postAttachCommand": "npm start > /tmp/blog-preview.log 2>&1 &"
+}
