@@ -17,7 +17,7 @@ const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
   if(a.tags!==undefined&&!Array.isArray(a.tags))throw Error('Invalid tags in '+file);
   a.tags=[...new Set((a.tags||[]).map(t=>String(t).trim()).filter(Boolean))];
   a.body=raw.slice(meta[0].length).trim().replaceAll('{{media}}',()=>esc(mediaBase));
-  a.text=a.body.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+  a.text=a.body.replace(/<(script|style|svg)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
   a.minutes=Math.max(1,Math.ceil(a.text.length/320));
   return {...a,file};
 }).filter(a=>!a.draft).sort((a,b)=>b.date.localeCompare(a.date)||a.file.localeCompare(b.file));

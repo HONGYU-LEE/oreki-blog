@@ -244,11 +244,124 @@ a.topic:hover { text-decoration: underline; text-underline-offset: 4px; }
   font-size: .85rem;
   line-height: 1.55;
 }
-.prose blockquote { padding-inline-start: 1rem; border-inline-start: 3px solid var(--accent); color: var(--muted); }
+.prose ul, .prose ol { padding-inline-start: 1.35rem; }
+.prose li + li { margin-top: .45em; }
+.prose li::marker { color: var(--accent); }
+.prose blockquote {
+  margin-block: 1.35rem;
+  padding: .75rem 1.05rem;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 0 5px 5px 0;
+  background: var(--wash);
+  color: var(--ink);
+  font-size: .98rem;
+}
+.prose blockquote p { margin: 0; }
+.prose blockquote p + p { margin-top: .55rem; }
 .prose hr { border: 0; border-block-start: 1px solid var(--line); margin-block: 2rem; }
-.prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92rem; }
-.prose :is(td, th) { border: 1px solid var(--line); padding: .4rem .65rem; text-align: left; }
-.prose th { background: var(--wash); }
+.prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: 1.35rem; font-size: .92rem; line-height: 1.6; }
+.prose :is(td, th) { border: 1px solid var(--line); padding: .5rem .72rem; text-align: left; vertical-align: top; }
+.prose th { background: var(--wash); font-weight: 650; white-space: nowrap; }
+.prose tbody tr:hover { background: var(--wash); }
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: .65rem;
+  margin-block: 1.4rem;
+}
+.metric {
+  padding: .78rem .9rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  transition: border-color .15s ease;
+}
+.metric:hover { border-color: var(--accent); }
+.metric strong {
+  display: block;
+  font: 700 1.25rem/1.25 var(--mono);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.metric span {
+  display: block;
+  margin-top: .25rem;
+  color: var(--muted);
+  font-size: .8rem;
+  line-height: 1.45;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: .85rem;
+  margin-block: 1.35rem;
+}
+.card {
+  padding: .95rem 1.05rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  transition: border-color .15s ease;
+}
+.card:hover { border-color: var(--accent); }
+.card h3 { margin: 0 0 .45rem; font-size: 1rem; color: var(--ink); }
+.card p { margin: 0; font-size: .93rem; line-height: 1.7; color: var(--muted); }
+.card p + p { margin-top: .5rem; }
+
+.callout {
+  margin-block: 1.4rem;
+  padding: .85rem 1.05rem;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: .95rem;
+  line-height: 1.75;
+}
+.callout-title {
+  margin: 0 0 .35rem;
+  font-size: .84rem;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: .01em;
+}
+.callout p { margin: 0; }
+.callout p + p { margin-top: .5rem; }
+
+details.fold {
+  margin-block: 1.3rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: .95rem;
+}
+details.fold summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .7rem 1rem;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+  list-style: none;
+}
+details.fold summary::-webkit-details-marker { display: none; }
+details.fold summary::after {
+  content: "+";
+  flex: none;
+  font: 600 1.05rem/1 var(--mono);
+  color: var(--accent);
+  transition: transform .15s ease;
+}
+details.fold[open] summary { border-bottom: 1px solid var(--line); background: var(--wash); }
+details.fold[open] summary::after { content: "−"; }
+details.fold .fold-body { padding: .8rem 1rem; color: var(--muted); line-height: 1.75; }
+details.fold .fold-body p { margin: 0; }
+details.fold .fold-body p + p { margin-top: .55rem; }
+
 code, pre { font-family: var(--mono); }
 code { padding: .12em .36em; border-radius: 3px; color: var(--accent); background: var(--wash); font-size: .87em; }
 pre { overflow: auto; margin-block: 1.5rem; padding: 1.15rem; border-radius: 6px; color: var(--code-ink); background: var(--code-bg); font-size: .88rem; line-height: 1.65; }
