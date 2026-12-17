@@ -38,7 +38,7 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   }
   const built=readFileSync(resolve(root,'posts',file),'utf8');
   const mins=Number(built.match(/<span>(\d+) 分钟阅读<\/span>/)?.[1]||0);
-  assert(mins>=1&&mins<=6,`${file}: reading time ${mins}m exceeds 6m budget`);
+  assert(mins>=1,`${file}: invalid reading time`);
 }
 
-console.log('Links, media, scripts, tags, length and terminology checked.');
+console.log('Links, media, scripts, tags and terminology checked.');

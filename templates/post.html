@@ -1,77 +1,73 @@
 <!--
 {"title":"在这里填写一眼看出核心机制或结论的标题","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"一句话说明拆解对象与核心问题，术语与正文统一。","image":"terminal.svg","draft":true}
 -->
-<p>用 2–3 句具体场景开场，点透原文的原始业务背景与真实需求（为谁解决什么问题、首要优化什么目标），避免空泛背景铺垫。</p>
-<!-- 按需保留：关键数字用 metrics，核心判断用 blockquote，不必全塞 -->
+<blockquote class="context">
+  <p><strong>背景</strong>：用 1 句点透原文的原始业务背景、宏观痛点与产品定位（谁在什么场景下、被什么痛点推动做了这件事）。</p>
+</blockquote>
+<p>用 1–2 句具体工程矛盾切入正文，不重复上方背景块。</p>
+
+<!-- 可选组件按需选用（每篇建议挑 2–4 种核心组件，避免堆成多框仪表盘）：
+1. 关键数据：
 <div class="metrics" aria-label="关键数据">
   <div class="metric"><strong>指标一</strong><span>简要说明</span></div>
   <div class="metric"><strong>指标二</strong><span>简要说明</span></div>
-  <div class="metric"><strong>指标三</strong><span>简要说明</span></div>
 </div>
-<!-- 可选：若问题本身复杂，先单列一节讲问题抽象，再开一节讲架构拆解 -->
-<!--
+
+2. 独立问题抽象节（当问题本身复杂时，问题与解法分开）：
 <h2>常规方案为什么扛不住？</h2>
 <ul>
-  <li><strong>问题一</strong>：只讲问题成因与约束，不混入解法。</li>
-  <li><strong>问题二</strong>：...</li>
+  <li><strong>问题一</strong>：只讲约束与成因，不混入解法。</li>
 </ul>
 -->
+
 <h2>核心架构怎么拆解？</h2>
-<table>
-<thead><tr><th>维度 / 模块</th><th>核心职责</th><th>关键机制</th></tr></thead>
-<tbody>
-<tr><td><code>模块 A</code></td><td>职责说明</td><td>机制要点</td></tr>
-<tr><td><code>模块 B</code></td><td>职责说明</td><td>机制要点</td></tr>
-</tbody>
-</table>
-<div class="cards">
-  <div class="card">
-    <h3>方案 / 阶段一</h3>
-    <p>简述核心取舍与实测表现。</p>
-  </div>
-  <div class="card">
-    <h3>方案 / 阶段二</h3>
-    <p>简述核心取舍与实测表现。</p>
-  </div>
-</div>
+<p>按信息类型选择表格、双卡片、5–10 行最小代码/配置块或内联 SVG 架构图讲清核心机制：</p>
+
+<!-- 最小接口或配置块（胜过百字抽象描述时优先使用）：
+<pre><code>// 5–10 行真实接口、配置或状态流转示例
+</code></pre>
+-->
+
+<!-- 核心结论金句：
+<blockquote>一句话点透架构取舍或核心反转。</blockquote>
+-->
+
+<!-- 主题自适应内联 SVG 架构/趋势图（配色仅用 var(--ink/--muted/--line/--wash/--surface/--accent)）：
 <figure class="diagram-box">
-<svg class="diagram" viewBox="0 0 680 200" role="img" aria-label="核心架构或流程示意图">
-  <!-- 使用 var(--ink)、var(--muted)、var(--line)、var(--wash)、var(--surface)、var(--accent) 自动适配深浅主题 -->
-</svg>
+<svg class="diagram" viewBox="0 0 680 220" role="img" aria-label="核心架构或流程示意图"></svg>
 <figcaption>一句话说明这张图表达的核心关系或结论。</figcaption>
 </figure>
-<!-- 可选：仅用于收纳次要实现细节，放在对应所属小节内 -->
-<!--
-<details class="fold">
-  <summary>展开看：次要实现细节</summary>
-  <div class="fold-body">
-    <p>把不影响主线理解的补充细节折叠在这里。</p>
-  </div>
-</details>
 -->
+
+<!-- 可选交互演示（仅在有助于理解状态流转、故障恢复或参数影响时使用；全部文案必须写在语义化 HTML .demo-panel 中，禁止藏在 JS 字符串数组里以免丢失搜索索引）：
 <h2>模拟典型场景</h2>
-<p>一句话交代前提，引导读者切换下方场景观察具体推演或异常处理（不复读正文）。</p>
 <div class="demo" id="demo-id">
-<button type="button" aria-pressed="true">场景一</button><button type="button" aria-pressed="false">场景二</button><button type="button" aria-pressed="false">场景三</button>
-<output aria-live="polite">场景一的 2–3 句具体推演结果。</output>
+  <button type="button" aria-pressed="true">场景一</button><button type="button" aria-pressed="false">场景二</button>
+  <div class="demo-panel" aria-live="polite"><p>场景一的 2–3 句具体推演结果。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>场景二的 2–3 句具体推演结果。</p></div>
 </div>
 <script>
 {
- const demo=document.getElementById('demo-id'),buttons=demo.querySelectorAll('button');
- const messages=[
-   demo.querySelector('output').textContent,
-   '场景二的 2–3 句具体推演结果。',
-   '场景三的 2–3 句具体推演结果。'
- ];
- buttons.forEach((b,i)=>b.onclick=()=>{
-   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
-   demo.querySelector('output').textContent=messages[i];
+ const demo=document.getElementById('demo-id'),btns=demo.querySelectorAll('button'),panels=demo.querySelectorAll('.demo-panel');
+ btns.forEach((b,i)=>b.onclick=()=>{
+   btns.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));
+   panels.forEach((p,j)=>{p.hidden=j!==i;});
  });
 }
 </script>
+-->
+
 <h2>工程边界与局限</h2>
 <div class="callout">
   <p class="callout-title">工程边界与局限</p>
-  <p>说明适用前提、数据口径与局限，并按需补充社区一线踩坑反馈，明确区分原文声明、官方估算与工程延伸。</p>
+  <p>说明原文自身的适用前提、数据口径与局限（区分实测与官方估算，点明何时适用、何时不适用）。</p>
 </div>
-<p>原文链接 · <a href="https://example.com">Original Article Title</a></p>
+<!-- 可选（宁缺毋滥）：仅在存在高信噪比外部复盘、反方讨论或站内对照时保留，引用外部出处必须挂超链接 -->
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>社区实战 / 反方启发</strong>：简述一线复盘要点并附真实出处链接（如 <a href="https://example.com">原讨论标题</a>）。</li>
+    <li><strong>站内对照</strong>：按需互链站内相关文章（如 <a href="./agent-runtime.html">相关文章</a>），点出场景差异。</li>
+  </ul>
+</blockquote>
+<p>原文链接（YYYY-MM）· <a href="https://example.com">Original Article Title</a></p>

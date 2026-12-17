@@ -258,6 +258,31 @@ a.topic:hover { text-decoration: underline; text-underline-offset: 4px; }
 }
 .prose blockquote p { margin: 0; }
 .prose blockquote p + p { margin-top: .55rem; }
+.prose blockquote.context {
+  margin-block: 1.15rem 1.35rem;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--muted);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: .92rem;
+  line-height: 1.75;
+}
+.prose blockquote.notes {
+  margin-block: 1.35rem 1.4rem;
+  padding: .2rem 0 .2rem 1rem;
+  border: 0;
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .9rem;
+  line-height: 1.75;
+}
+.prose blockquote.context strong,
+.prose blockquote.notes strong { color: var(--ink); font-weight: 650; }
+.prose blockquote.notes ul { margin: .35rem 0 0; padding-inline-start: 1.2rem; }
+.prose blockquote.notes li + li { margin-top: .35rem; }
 .prose hr { border: 0; border-block-start: 1px solid var(--line); margin-block: 2rem; }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin-block: 1.35rem; font-size: .92rem; line-height: 1.6; }
 .prose :is(td, th) { border: 1px solid var(--line); padding: .5rem .72rem; text-align: left; vertical-align: top; }
@@ -369,8 +394,13 @@ pre code { padding: 0; color: inherit; background: none; font-size: inherit; }
 .demo { padding: 1rem 1.2rem; border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: 5px; background: var(--wash); margin-block: 1.4rem; font-size: .95rem; }
 .demo button { padding: .28rem .62rem; border: 1px solid var(--accent); border-radius: 4px; margin: .2rem .4rem .2rem 0; color: var(--accent); background: var(--surface); }
 .demo button[aria-pressed="true"] { color: var(--paper); background: var(--accent); }
-.demo output { display: block; margin-top: .6rem; }
-.demo input[type="range"] { display: block; width: 100%; accent-color: var(--accent); }
+.demo output, .demo .demo-panel { display: block; margin-top: .65rem; line-height: 1.75; }
+.demo .demo-panel[hidden] { display: none; }
+.demo .demo-panel p { margin: 0; }
+.demo .demo-panel p + p { margin-top: .45rem; }
+.demo .demo-range { margin: .55rem 0 .2rem; }
+.demo input[type="range"] { display: block; width: 100%; accent-color: var(--accent); cursor: pointer; }
+.demo .demo-stats { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; margin-bottom: .45rem; font: 600 .83rem/1.5 var(--mono); color: var(--accent); }
 .article-footer { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .9rem; }
 
 .site-footer { padding-block: 1.1rem 1.3rem; border-top: 1px solid var(--line); color: var(--muted); font: .82rem/1.5 var(--mono); }
