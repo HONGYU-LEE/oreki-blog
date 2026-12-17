@@ -1,19 +1,24 @@
 <!--
-{"title":"在这里填写一眼看出核心机制或结论的标题","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"一句话说明拆解对象与核心问题，术语与正文统一。","image":"terminal.svg","draft":true}
+{"title":"产品名：[架构前提] 的 [机制 A] 与 [机制 B]（一眼看出核心，避免三项平铺）","date":"2026-12-17","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"一句话说明拆解对象与核心问题（35–50 字），术语与正文统一。","image":"terminal.svg","draft":true}
 -->
+<!-- 默认读者为中高级工程师：跳过基础概念科普与使用手册级参数，直奔选型动机、核心结构、架构权衡与工程约束。 -->
 <blockquote class="context">
   <p><strong>背景</strong>：用 1 句点透原文的原始业务背景、宏观痛点与产品定位（谁在什么场景下、被什么痛点推动做了这件事）。</p>
 </blockquote>
 <p>用 1–2 句具体工程矛盾切入正文，不重复上方背景块。</p>
 
-<!-- 可选组件按需选用（每篇建议挑 2–4 种核心组件，避免堆成多框仪表盘）：
-1. 关键数据：
+<!-- 可选模块按需选用（每篇建议挑 2–4 种主力组件，避免堆成多框仪表盘）：
+1. 选型动机 / 时代价值（拆解架构范式或跨文综合时，先立住「为什么选它」，再拆规模化瓶颈与改造）：
+<h2>为什么选这条路线？</h2>
+<p>先交代核心工程收益与当前时代的放大效应，明确区分原文事实与基于原文的工程推论。</p>
+
+2. 关键数据（方向变化用 A → B；倍数缩减用 1 / N 或「降低 XX%」，避免 -200×）：
 <div class="metrics" aria-label="关键数据">
   <div class="metric"><strong>指标一</strong><span>简要说明</span></div>
   <div class="metric"><strong>指标二</strong><span>简要说明</span></div>
 </div>
 
-2. 独立问题抽象节（当问题本身复杂时，问题与解法分开）：
+3. 独立问题抽象节（当问题本身复杂时，问题与解法分开）：
 <h2>常规方案为什么扛不住？</h2>
 <ul>
   <li><strong>问题一</strong>：只讲约束与成因，不混入解法。</li>
@@ -32,7 +37,7 @@
 <blockquote>一句话点透架构取舍或核心反转。</blockquote>
 -->
 
-<!-- 主题自适应内联 SVG 架构/趋势图（配色仅用 var(--ink/--muted/--line/--wash/--surface/--accent)）：
+<!-- 主题自适应内联 SVG 架构/趋势图（配色仅用 var(--ink/--muted/--line/--wash/--surface/--accent)；多源/跨系统文章中，单张图只画一个具体系统的完整链路，跨系统映射交给对照表，禁止把两套系统组件拼进同一张图）：
 <figure class="diagram-box">
 <svg class="diagram" viewBox="0 0 680 220" role="img" aria-label="核心架构或流程示意图"></svg>
 <figcaption>一句话说明这张图表达的核心关系或结论。</figcaption>
@@ -62,7 +67,7 @@
   <p class="callout-title">工程边界与局限</p>
   <p>说明原文自身的适用前提、数据口径与局限（区分实测与官方估算，点明何时适用、何时不适用）。</p>
 </div>
-<!-- 可选（宁缺毋滥）：仅在存在高信噪比外部复盘、反方讨论或站内对照时保留，引用外部出处必须挂超链接 -->
+<!-- 可选（宁缺毋滥）：仅在存在高信噪比外部复盘、反方讨论或站内对照时保留；每条观点必须严格归属到对应超链接原出处，禁止跨源张冠李戴 -->
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
@@ -70,4 +75,5 @@
     <li><strong>站内对照</strong>：按需互链站内相关文章（如 <a href="./agent-runtime.html">相关文章</a>），点出场景差异。</li>
   </ul>
 </blockquote>
+<!-- 单源写「原文链接（YYYY-MM）· <a href="...">Title</a>」；多源写「原文链接 · <a href="...">A（YYYY-MM）</a> · <a href="...">B（YYYY-MM）</a>」 -->
 <p>原文链接（YYYY-MM）· <a href="https://example.com">Original Article Title</a></p>
