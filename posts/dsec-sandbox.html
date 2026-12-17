@@ -1,5 +1,5 @@
 <!--
-{"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL","DeepSeek"],"description":"拆解 DeepSeek DSec：靠分层按需加载与资源超卖撑起 38 万并发 Sandbox。"}
+{"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL","DeepSeek"],"description":"DSec 按需读取镜像并回收冷页，单个生产单元能同时运行超过 38 万个 Sandbox。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：<em>DSec (DeepSeek Elastic Compute)</em> 并非对外多租户 Serverless，而是 DeepSeek 内部支撑 V3.2–V4.1 <strong>离线 Agent RL 训练与评测</strong>的专用底座——目标是在自有 CPU 与 3FS 集群上榨干并发，并防住模型钻空子。</p>
