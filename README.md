@@ -14,14 +14,14 @@
 
 ```html
 <!--
-{"title":"我的第一篇笔记","date":"2026-12-16","category":"工程实践","tags":["Runtime","Sandbox"],"description":"文章摘要","draft":true}
+{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"Anthropic 将会话日志独立保存，Harness 重启后能接续任务，丢失的工作区文件则需另行恢复。","draft":true}
 -->
 <p>这里是正文。</p>
 <h2>示例</h2>
 <img src="{{media}}example.webp" loading="lazy" alt="队列长度随时间变化的示意图">
 ```
 
-将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。`tags` 为可选字符串数组，用于首页标签筛选、文章页标签展示、关于页汇总和全文搜索。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
+将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。标题点明问题，摘要用 35–60 个字符补充具体机制、取舍或实验结论，详见 [写作规范第 2 节](WRITING.md)。`tags` 为包含 2–3 个标签的字符串数组，用于首页标签筛选、文章页标签展示、关于页汇总和全文搜索。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
 
 修改 `site.json` 可替换站名、简介和媒体地址。
 

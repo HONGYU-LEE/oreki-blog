@@ -30,7 +30,7 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   if(meta.draft)continue;
 
   const descLen=[...(meta.description||'')].length;
-  assert(descLen>=30&&descLen<=60,`${file}: description length ${descLen} outside 30-60 chars`);
+  assert(descLen>=35&&descLen<=60,`${file}: description length ${descLen} outside 35-60 chars`);
 
   const tags=meta.tags||[];
   assert(tags.length>=2&&tags.length<=3,`${file}: expected 2-3 tags, got ${tags.length}`);
