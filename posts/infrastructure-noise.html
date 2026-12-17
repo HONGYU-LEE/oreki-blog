@@ -1,7 +1,7 @@
 <!--
 {"title":"容器资源上限如何影响 Agent 评测分数","date":"2026-12-16","category":"Agent Infra","tags":["Eval","Sandbox","Anthropic"],"description":"拆解 Anthropic 对编码 Agent 评测噪声的实验，看看容器资源限制如何影响 benchmark 分数。","image":"servers.svg"}
 -->
-<p>两个编码 Agent 在榜单上相差 2 个百分点，这到底是模型能力的差距，还是评测环境的差距？</p>
+<p>公开榜单前排常只差一两个百分点，却越来越多地直接影响模型选型——这到底是模型能力的差距，还是评测环境的差距？</p>
 <p>静态评测只给输出打分，但 SWE-bench、Terminal-Bench 这类 Agent 评测要在容器里写代码、装依赖、跑测试，运行环境本身就是考题的一部分。Anthropic 固定同一个模型、同一个 Harness 和同一套题，仅调整容器资源上限，在 Terminal-Bench 2.0 上得到了这组关键数字：</p>
 <div class="metrics" aria-label="Terminal-Bench 2.0 核心实验数据">
   <div class="metric"><strong>5.8% → 2.1%</strong><span>1x 到 3x 环境错误率</span></div>

@@ -1,10 +1,10 @@
 <!--
 {"title":"Always-on Agent 的休眠唤醒与跨会话记忆","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory","Anthropic"],"description":"拆解 Anthropic 常驻 Agent 的五个核心组件，看看它如何在休眠与唤醒之间持续推进任务。","image":"hourglass.svg"}
 -->
-<p>凌晨三点收到告警 webhook，早上八点定时任务到点，九点用户又在对话框连发了三条消息。如果一个 Agent 要跨天接住这些异步事件，它底层真的一直在运行吗？</p>
+<p>随着模型判断力提升与长程任务降本，越来越多团队开始把「人问一句才答一句」的对话 Agent 改造成无人值守的后台助理——凌晨三点接告警 webhook、早上八点跑定时巡检、九点收用户连发三条消息。要跨天接住这些异步事件，Agent 底层真的一直在运行吗？</p>
 <blockquote>「一直在线」只是用户看到的体验。底层仍是普通的 Agent 循环，绝大多数时间都在休眠、不消耗 token，只由外部事件短暂唤醒（run），做完保存状态再回到休眠。</blockquote>
 <h2>五个核心组件怎么分工？</h2>
-<p>Anthropic 在 <em>Building always-on agents</em> 中把这套休眠唤醒的外围架构拆成五个组件，核心循环与普通 Agent 相同：</p>
+<p>面对客户把现有 Agent 改造成主动后台服务的诉求，Anthropic 在 <em>Building always-on agents</em> 中把这套外围架构拆成五个组件：</p>
 <table>
 <thead><tr><th>组件</th><th>职责</th><th>关键机制</th></tr></thead>
 <tbody>

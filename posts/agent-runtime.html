@@ -1,8 +1,8 @@
 <!--
 {"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
 -->
-<p>一个 Agent 正在仓库里修改代码。它跑完了测试，准备提交补丁。这时容器突然消失了。换一台机器继续执行，究竟能接上哪一步？</p>
-<p>这个问题能帮我们读懂 Anthropic 的 Managed Agents。把所有东西都放在一个容器里时，工具可以直接访问本地文件，但容器一旦丢失，会话进度和工作目录也可能一起消失。</p>
+<p>一个 Agent 正在仓库里修改代码，跑完测试正准备提交补丁，容器突然消失了——换一台机器继续，究竟能接上哪一步？</p>
+<p>这也是 Anthropic 推出托管运行时 Managed Agents 的出发点：当企业团队把长周期 Agent 搬上生产时，自建容器编排与故障恢复成本极高；而把所有状态塞进单容器里，容器一丢，会话进度和工作目录就会一起蒸发。</p>
 <h2>谁负责记住进度？</h2>
 <p>Anthropic 把运行时拆成三部分：</p>
 <ul>
@@ -80,7 +80,10 @@
 </div>
 <p>拆分让模型在还用不到 Sandbox 时就能先开始推理。不过这组数据衡量的是开始响应的速度，不能直接推算整个任务缩短了多久。</p>
 <div class="callout">
-  <p class="callout-title">日志之外的工程边界</p>
-  <p>事件日志能回答「之前做了什么」，文件系统快照或远端仓库才能提供对应的文件内容。若外部提交已成功、确认事件还没写入，恢复时仍需先查远端结果避免重复提交——原文并未承诺任意外部操作都能恰好执行一次。</p>
+  <p class="callout-title">日志之外的工程与托管边界</p>
+  <ul>
+    <li><strong>文件与幂等仍需兜底</strong>：事件日志只记录「之前做了什么」，文件内容仍依赖快照或远端仓库；若外部提交已成功而确认事件未落盘，恢复时需先查远端避免重复提交，原文并未承诺任意操作恰好执行一次。</li>
+    <li><strong>托管形态取舍（工程延伸）</strong>：Managed Agents 本质是面向 Claude 模型的托管服务，省去运维但绑定单一模型厂商且数据驻留平台；若需多模型切换或严苛合规，仍应按同样解耦思路自建。</li>
+  </ul>
 </div>
 <p>原文链接 · <a href="https://www.anthropic.com/research/managed-agents">Scaling Managed Agents: Decoupling the brain from the hands</a></p>

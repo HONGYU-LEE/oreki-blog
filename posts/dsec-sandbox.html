@@ -1,7 +1,7 @@
 <!--
 {"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL","DeepSeek"],"description":"拆解 DeepSeek 生产级 Sandbox 平台 DSec，看看单集群如何靠分层按需加载与资源超卖支撑 38 万并发。","image":"servers.svg"}
 -->
-<p>给 Agent 做 RL 训练时，每次 rollout 都要提供一个独立、有状态、能跑真实工具链的执行环境。DeepSeek 在 <em>DeepSeek Elastic Compute (DSec)</em> 中公开了支撑 V3.2 到 V4.1 训练与评测的底层底座，单个生产单元（约 160 台 CPU 节点、3 万核、250 TB 内存）的运行规模如下：</p>
+<p><em>DeepSeek Elastic Compute (DSec)</em> 并非对外多租户 Serverless 平台，而是 DeepSeek 内部支撑 V3.2 到 V4.1 <strong>离线 Agent RL 训练与评测</strong>的专用底座——首要目标是在自有 CPU 与 3FS 集群上榨干并发吞吐，同时防住模型在训练中钻空子。单个生产单元（约 160 台节点、3 万核、250 TB 内存）的规模如下：</p>
 <div class="metrics" aria-label="DSec 单单元生产规模">
   <div class="metric"><strong>~300 万</strong><span>日均 Sandbox 实例</span></div>
   <div class="metric"><strong>38 万+</strong><span>峰值并发 Sandbox</span></div>
