@@ -1,0 +1,108 @@
+<!--
+{"title":"Codex：无状态 Agent Loop 的 Prompt 结构与前缀缓存","date":"2026-12-17","category":"Agent Infra","tags":["Runtime","Context","OpenAI"],"description":"拆解 OpenAI Codex CLI 的无状态 Prompt 分层结构，以及围绕前缀缓存命中与上下文压缩的工程设计。","image":"terminal.svg"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：长周期编码 Agent 动辄跑上百轮工具调用，在成本、延迟与零数据留存（ZDR）约束下很难依赖服务端持久化会话；OpenAI 借 Codex 系列首篇拆解覆盖 CLI / Cloud / IDE 的统一 Harness，并示范 Responses API 的无状态实践。</p>
+</blockquote>
+<p>这篇文章的支点不是循环骨架，而是把无状态请求的 Prompt 设计成「前缀稳定、尾部只追加」的分层结构——其余所有工程手段，几乎都围绕在这套结构上守住 Prompt Cache Hit 展开。</p>
+<h2>Prompt 分层结构与 Append-only 形态</h2>
+<p>消息按 <code>system &gt; developer &gt; user &gt; assistant</code> 权限分层，并按变动频率由低到高排布，使上一轮完整 Prompt 成为下一轮的精确前缀：</p>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 330" role="img" aria-label="Codex 无状态 Prompt 分层结构与缓存命中架构图：服务端前置区、会话初态、历史轮次只读命中前缀缓存，尾部只追加并在超限时压缩">
+  <defs>
+    <marker id="arr-cx" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <text x="16" y="20" font-size="12" font-weight="700" fill="var(--ink)">单次无状态 Responses API 请求体（变动频率：由低到高）</text>
+
+  <!-- Layer 1 -->
+  <rect x="16" y="32" width="430" height="60" rx="5" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
+  <text x="30" y="54" font-size="12" font-weight="700" fill="var(--ink)">① 服务端前置区</text>
+  <text x="434" y="54" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">system · tools · instructions</text>
+  <text x="30" y="76" font-size="10.5" fill="var(--muted)">系统提示 · 内置 / Responses API / MCP 工具 · 模型专属指令</text>
+
+  <!-- Layer 2 -->
+  <rect x="16" y="100" width="430" height="72" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="30" y="121" font-size="12" font-weight="700" fill="var(--ink)">② 会话初态（input 前端）</text>
+  <text x="434" y="121" text-anchor="end" font-size="10.5" fill="var(--muted)">developer → user</text>
+  <text x="30" y="142" font-size="10.5" fill="var(--muted)">developer：&lt;permissions&gt;（目录 / 网络 / 审批）· developer_instructions</text>
+  <text x="30" y="160" font-size="10.5" fill="var(--muted)">user：AGENTS.md（$CODEX_HOME / Git 根→cwd，≤32 KiB）· skills · env</text>
+
+  <!-- Layer 3 -->
+  <rect x="16" y="180" width="430" height="58" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="30" y="202" font-size="12" font-weight="700" fill="var(--ink)">③ 历史轮次（只读复用）</text>
+  <text x="434" y="202" text-anchor="end" font-size="10.5" fill="var(--muted)">user · assistant · tool</text>
+  <text x="30" y="223" font-size="10.5" fill="var(--muted)">reasoning(密文) → function_call → output → assistant（逐轮累积）</text>
+
+  <!-- Layer 4 -->
+  <rect x="16" y="246" width="430" height="72" rx="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="30" y="269" font-size="12" font-weight="700" fill="var(--accent)">④ 本步尾部追加（Append-only）</text>
+  <text x="434" y="269" text-anchor="end" font-size="10.5" fill="var(--accent)">仅计算增量 token</text>
+  <text x="30" y="290" font-size="10.5" fill="var(--muted)">新工具输出 · 新 user 消息</text>
+  <text x="30" y="307" font-size="10.5" fill="var(--muted)">cwd / 权限变更也追加同格式新消息覆盖旧态，绝不改写前文</text>
+
+  <!-- Bracket for prefix hit zone -->
+  <path d="M450 36 H456 V234 H450" fill="none" stroke="var(--accent)" stroke-width="1.4"/>
+
+  <!-- Right Box 1: Cache Miss warning -->
+  <rect x="466" y="32" width="198" height="78" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="478" y="54" font-size="11.5" font-weight="700" fill="var(--ink)">头部一变 → 全段 Miss</text>
+  <text x="478" y="75" font-size="10.5" fill="var(--muted)">· 切模型改 instructions</text>
+  <text x="478" y="94" font-size="10.5" fill="var(--muted)">· MCP 乱序 / 原地改旧项</text>
+
+  <!-- Right Box 2: Cache Hit zone -->
+  <rect x="466" y="122" width="198" height="116" rx="5" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+  <text x="478" y="146" font-size="11.5" font-weight="700" fill="var(--accent)">Exact Prefix Match</text>
+  <text x="478" y="167" font-size="11" font-weight="700" fill="var(--ink)">①②③ 只读命中缓存</text>
+  <text x="478" y="189" font-size="10.5" fill="var(--muted)">· 采样成本 O(N²) → O(N)</text>
+  <text x="478" y="208" font-size="10.5" fill="var(--muted)">· 密文推理随请求往返</text>
+  <text x="478" y="226" font-size="10.5" fill="var(--muted)">· 服务端不落盘，兼容 ZDR</text>
+
+  <!-- Arrow from Layer 4 to Compact -->
+  <line x1="446" y1="282" x2="463" y2="282" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-cx)"/>
+
+  <!-- Right Box 3: Compaction exit -->
+  <rect x="466" y="246" width="198" height="72" rx="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.3"/>
+  <text x="478" y="268" font-size="11.5" font-weight="700" fill="var(--ink)">超限 → /responses/compact</text>
+  <text x="478" y="289" font-size="10.5" fill="var(--muted)">折叠为 type=compaction 密文</text>
+  <text x="478" y="307" font-size="10.5" fill="var(--muted)">替换整段 input，重起新前缀</text>
+</svg>
+<figcaption>①②③ 保持精确前缀不变以命中 Prompt Caching，④ 严格尾部追加；窗口超限时再整体压缩重建。</figcaption>
+</figure>
+<pre><code>// 第 ④ 层的最小追加形态：每步将密文推理、工具调用与输出原样落入 input 尾部
+input.push(
+  { type: "reasoning", summary: [...], encrypted_content: "gAAAAAB..." },
+  { type: "function_call", name: "shell", arguments: '{"command":"cat README.md"}', call_id: "call_1" },
+  { type: "function_call_output", call_id: "call_1", output: "..." }
+);
+// 返回 assistant 消息结束本轮；下轮继续追加该 assistant 与新 user 消息</code></pre>
+<h2>围绕这套结构，如何守住 Cache Hit？</h2>
+<blockquote>重复采样远比多传 JSON 贵：Codex 刻意不用 <code>previous_response_id</code> 换取无状态与 ZDR 合规，再靠严格 append-only 把采样开销从 O(N²) 压回 O(N)。</blockquote>
+<table>
+<thead><tr><th>运行时场景</th><th>破坏缓存或撞限的原因</th><th>Codex 的工程解法</th></tr></thead>
+<tbody>
+<tr><td><strong>ZDR 下的跨轮推理</strong></td><td>放弃服务端存状态后，推理过程无法留存服务端直接复用</td><td>随请求往返 <code>encrypted_content</code> 密文（OpenAI 仅存客户解密密钥），兼顾无状态与推理连贯</td></tr>
+<tr><td><strong>中途切 <code>cwd</code> 或权限</strong></td><td>原地修改前部的 <code>&lt;permissions instructions&gt;</code> 或 <code>&lt;environment_context&gt;</code> 会击穿后续整段缓存</td><td>不动旧消息，改为在 <code>input</code> 末尾追加同格式新消息覆盖状态</td></tr>
+<tr><td><strong>MCP 变更或切模型</strong></td><td><code>tools</code> 与模型专属 <code>instructions</code> 位于最前端，枚举乱序或动态改表会触发全段 Cache Miss</td><td>修复早期 MCP 工具无序枚举 bug，保持确定性排序；尽量避免会话内切模型或响应 <code>notifications/tools/list_changed</code> 改表</td></tr>
+<tr><td><strong>上下文超 <code>auto_compact_limit</code></strong></td><td>只追加终会打满窗口；早期手动 <code>/compact</code> 靠文本总结替换 <code>input</code> 易丢细节</td><td>自动调 <code>/responses/compact</code>，返回带不透明 <code>type=compaction</code>（<code>encrypted_content</code>）的紧凑列表并重建前缀</td></tr>
+</tbody>
+</table>
+<h2>这套设计的边界在哪里？</h2>
+<div class="callout">
+  <p class="callout-title">工程边界与适用前提</p>
+  <ul>
+    <li><strong>MCP 在 Sandbox 之外</strong>：本地 Sandbox 仅约束内置 <code>shell</code> 工具，外部 MCP 服务需自行做好隔离。</li>
+    <li><strong>端点可配 ≠ 能力无损</strong>：虽支持 <code>--oss</code> 切 Ollama / LM Studio 等 Responses API 端点，但 <code>encrypted_content</code> 与 <code>/responses/compact</code> 属 OpenAI 专有能力，切模型后会降级或不可用。</li>
+    <li><strong>压缩项不透明且击穿旧前缀</strong>：<code>type=compaction</code> 为不透明密文，无法审查或编辑；替换 <code>input</code> 后按精确前缀匹配原则，下轮需重新预热缓存。</li>
+  </ul>
+</div>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>复用与实测反馈</strong>：<a href="https://yage.ai/share/codex-cli-internals-survey-en-20260314.html">Codex CLI 架构调研</a> 指出，<code>codex-rs/core</code> 做成纯库支撑 TUI / IDE / Web 多端值得借鉴，但提示词与 <code>apply_patch</code> 格式强耦合 GPT 行为，切其他厂商模型易错配；<a href="https://news.ycombinator.com/item?id=46737630">HN 讨论</a> 也反馈压缩后偶发遗忘早期约定（如 worktree 规范），硬约束仍应写进 <code>AGENTS.md</code>。</li>
+    <li><strong>站内对照</strong>：<a href="./agent-runtime.html">Managed Agents</a> 把事件日志外置云端 Session，<a href="./project-think.html">Project Think</a> 把树形会话与压缩放进 DO SQLite；Codex 则是本地持明文历史、推理与压缩密文随请求往返的第三条路线。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2026-01）· <a href="https://openai.com/zh-Hans-CN/index/unrolling-the-codex-agent-loop/">深入解析 Codex 智能体循环（Unrolling the Codex agent loop）</a></p>

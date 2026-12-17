@@ -18,7 +18,9 @@ const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
   a.tags=[...new Set((a.tags||[]).map(t=>String(t).trim()).filter(Boolean))];
   a.body=raw.slice(meta[0].length).trim().replaceAll('{{media}}',()=>esc(mediaBase));
   a.text=a.body.replace(/<(script|style|svg)\b[^>]*>[\s\S]*?<\/\1>/gi,'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
-  a.minutes=Math.max(1,Math.ceil(a.text.length/320));
+  const cjk=(a.text.match(/[\u4e00-\u9fff]/g)||[]).length;
+  const words=(a.text.replace(/[\u4e00-\u9fff]/g,' ').match(/[A-Za-z0-9]+/g)||[]).length;
+  a.minutes=Math.max(1,Math.ceil(cjk/320+words/200));
   return {...a,file};
 }).filter(a=>!a.draft).sort((a,b)=>b.date.localeCompare(a.date)||a.file.localeCompare(b.file));
 rmSync('dist',{recursive:true,force:true});
