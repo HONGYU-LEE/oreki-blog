@@ -1,8 +1,8 @@
 <!--
-{"title":"Agent 时代的 Monorepo：单仓红利放大与在线集中式架构","date":"2026-12-17","category":"工程实践","tags":["Monorepo","Google","Anthropic"],"description":"对照 Google Piper 与 Anthropic Scion，拆解 Monorepo 的选型收益、Agent 时代的放大机制，以及源码底座为何走向在线集中式。","image":"servers.svg"}
+{"title":"Agent 时代的 Monorepo：单仓红利放大与在线集中式架构","date":"2026-12-17","category":"工程实践","tags":["Monorepo","Google","Anthropic"],"description":"对照 Piper 与 Scion，拆解 Monorepo 的选型收益与 Agent 时代的在线化重构。"}
 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：2016 年 Google 发表 Piper 论文解释 2.5 万名工程师为何共用单个 86 TB 代码仓；十年后，Anthropic 因 Claude 编码 Agent 在 4 个月内将日合并量推高 12 倍（2,500 → 30,000+），用 5 个月自研 Scion 替换 Git。</p>
+  <p><strong>背景</strong>：2016 年 Google 发表 Piper 论文解释 2.5 万名工程师为何共用单个 86 TB 代码仓；十年后，Anthropic 因 Claude 编码 Agent 推动合并吞吐在 4 个月内暴涨一个量级，用 5 个月自研 Scion 替换 Git。</p>
 </blockquote>
 <p>过去十年，Monorepo 常被视作只有大厂才扛得动的重资产；但进入 Agent 时代，单仓正在从「组织协作方案」变成编码 Agent 的效率放大器——而伴随机器吞吐暴涨，Git 的底层假设也率先被击穿。</p>
 <h2>为什么选 Monorepo，又为何在 Agent 时代大放异彩？</h2>

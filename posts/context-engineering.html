@@ -1,5 +1,5 @@
 <!--
-{"title":"Context Engineering：对抗 Context Rot 的按需加载与长程压缩","date":"2026-12-17","category":"Agent Infra","tags":["Context","Memory","Anthropic"],"description":"拆解 Anthropic 的 Context Engineering 方法论，看看在有限注意力预算下如何组合按需加载、压缩、笔记与 Subagent 隔离。","image":"hourglass.svg"}
+{"title":"Context Engineering：对抗 Context Rot 的按需加载与长程压缩","date":"2026-12-17","category":"Agent Infra","tags":["Context","Memory","Anthropic"],"description":"拆解 Anthropic 上下文工程：按需加载、压缩、外置笔记与 Subagent 隔离。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：Agent 从单轮问答转向多轮自主调工具后，只雕琢系统提示词已远远不够；Anthropic Applied AI 团队结合 Claude Code 与 Sonnet 4.5 平台实践，系统梳理了面向长周期 Agent 的上下文治理框架。</p>
@@ -105,7 +105,7 @@
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>学术实证与生产补盲</strong>：<a href="https://www.trychroma.com/research/context-rot">Chroma Context Rot 报告</a>（2025-07）实测 18 个前沿模型证实退化呈非均匀分布且远早于标称上限；EMNLP 2025 论文 <a href="https://arxiv.org/abs/2510.05381">Context Length Alone Hurts LLM Performance</a>（2025-10）更证明，即便完美检索出全部证据，纯输入长度增长仍会导致推理准确率下降 13.9%–85%（哪怕完全屏蔽无关 token，长距离本身仍带来显著掉点）。生产侧 <a href="https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus">Manus 工程复盘</a>（2025-07）则补出了 Anthropic 未细讲的工程硬坑：为保 KV-Cache 命中不应动态删工具（改用 logit masking）、压缩须可逆（保留 URL/路径而非彻底丢弃）、保留失败报错供模型自纠、并靠持续重写 <code>todo.md</code> 把目标推至尾部对抗中间遗忘。</li>
+    <li><strong>学术实证与生产补盲</strong>：<a href="https://www.trychroma.com/research/context-rot">Chroma Context Rot 报告</a>（2025-07）实测 18 个前沿模型证实退化呈非均匀分布且远早于标称上限；EMNLP 2025 论文 <a href="https://arxiv.org/abs/2510.05381">Context Length Alone Hurts LLM Performance</a>（2025-10）更证明，即便完美检索出全部证据，纯输入长度增长仍会导致推理准确率下降 13.9%–85%。生产侧 <a href="https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus">Manus 工程复盘</a>（2025-07）则补出了 Anthropic 未细讲的工程硬坑：为保 KV-Cache 命中不应动态删工具（改用 logit masking）、压缩须可逆（保留 URL/路径而非彻底丢弃）、保留失败报错供模型自纠、并靠持续重写 <code>todo.md</code> 把目标推至尾部对抗中间遗忘。</li>
     <li><strong>站内对照</strong>：这篇属于方法论总纲；具体工程实现可对照单 Agent 侧靠严格 append-only 守前缀缓存的 <a href="./codex-agent-loop.html">Codex</a>、多 Agent 侧用独立窗口并行压缩的 <a href="./multi-agent-research.html">Multi-Agent 研究系统</a>，以及跨会话记忆落盘的 <a href="./always-on-agents.html">Always-on Agent</a>。</li>
   </ul>
 </blockquote>

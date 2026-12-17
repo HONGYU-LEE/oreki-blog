@@ -1,5 +1,5 @@
 <!--
-{"title":"Project Think：基于 Durable Objects 的 Agent Runtime 与分级执行","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Cloudflare"],"description":"拆解 Cloudflare Project Think，看看闲时零算力的 Actor 底座与分级执行如何重构长周期 Agent。","image":"terminal.svg"}
+{"title":"Project Think：基于 Durable Objects 的 Agent Runtime 与分级执行","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Cloudflare"],"description":"拆解 Cloudflare Project Think：零闲置的 Durable Objects 底座与五级执行。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：大多数编程 Agent 仍困在本地或昂贵的常驻 VPS 里，难以低成本面向海量用户提供在线「一对一」长尾闲置托管；Cloudflare 据此推出 <em>Project Think</em>，顺势把 Agent 生态拉入自家 Workers / Durable Objects / R2 体系。</p>
@@ -7,7 +7,7 @@
 <p>编程 Agent 证明了「写代码执行」是通用任务的最佳动作层。Project Think 的思路，是用闲时零算力的休眠 Actor 与分级执行替代动辄启动完整容器：</p>
 <div class="metrics" aria-label="Project Think 核心量化数据">
   <div class="metric"><strong>10,000 → ~100</strong><span>1% 活跃度同时在线实例</span></div>
-  <div class="metric"><strong>-99.9%</strong><span>codemode 工具定义 token</span></div>
+  <div class="metric"><strong>降低 99.9%</strong><span>codemode 工具定义 token</span></div>
   <div class="metric"><strong>最高 100×</strong><span>Isolate 效率（官方估算）</span></div>
 </div>
 <h2>为什么容器不是通用 Agent 的默认底座？</h2>
@@ -18,16 +18,7 @@
   <li><strong>串行工具调用低效</strong>：工具一多仅定义就吃掉上百万 token，读 100 个文件要折返 100 次；改跑代码时，容器又太重且权限过大。</li>
 </ul>
 <h2>Project Think 怎么拆解这套 Runtime？</h2>
-<div class="cards">
-  <div class="card">
-    <h3>Durable Objects（Actor 底座）</h3>
-    <p>每个 Agent 自带 SQLite，闲时休眠 0 算力，有请求、Alarm 或邮件再唤醒；长循环经 <code>runFiber()</code> 落盘状态并保活。</p>
-  </div>
-  <div class="card">
-    <h3>Session 树 + Facets 子 Agent</h3>
-    <p>对话按 <code>parent_id</code> 树形存储，支持分叉、保留原文的摘要压缩、FTS5 检索与 Memory 块；子 Agent 同节点隔离，走强类型 RPC。</p>
-  </div>
-</div>
+<p>每个 Agent 是自带 SQLite 的 Durable Object，闲时休眠，由请求、Alarm 或邮件唤醒；会话按 <code>parent_id</code> 树形存储，支持分叉、保留原文的压缩、FTS5 检索与 Memory 块；子 Agent（Facets）同节点隔离，走强类型 RPC。长循环则经 <code>runFiber()</code> 主动打检查点：</p>
 <pre><code>// 长循环经 runFiber 登记并主动打检查点，发版/重启后走回调接续（非透明重放）
 await this.runFiber("research", async (ctx) =&gt; {
   for (let i = start; i &lt; topics.length; i++) {
@@ -37,19 +28,9 @@ await this.runFiber("research", async (ctx) =&gt; {
 });
 // 重启触发 onFiberRecovered(ctx)，从 ctx.snapshot 读回进度继续执行</code></pre>
 <blockquote>安全模型从「给整机再封堵」，反转成「默认零网络权限（<code>globalOutbound: null</code>），再通过 binding 逐项授权」。</blockquote>
-<p>执行侧沿五级阶梯按需升级，既可拼装独立包，也可继承 <code>Think</code> 开箱使用：</p>
-<table>
-<thead><tr><th>层级</th><th>环境与模块</th><th>适用场景</th></tr></thead>
-<tbody>
-<tr><td><code>Tier 0</code></td><td>Workspace（SQLite + R2）</td><td>持久读写、grep、diff</td></tr>
-<tr><td><code>Tier 1</code></td><td>Dynamic Worker（V8 Isolate + codemode）</td><td>无网络运行 LLM 生成的 JS</td></tr>
-<tr><td><code>Tier 2</code></td><td>运行时 npm（worker-bundler + esbuild）</td><td>代码直接 <code>import</code> npm 包</td></tr>
-<tr><td><code>Tier 3</code></td><td>Browser Run（无头浏览器）</td><td>操作无 API / MCP 的网页</td></tr>
-<tr><td><code>Tier 4</code></td><td>Cloudflare Sandbox（同步 Workspace）</td><td><code>git</code>、编译与完整测试工具链</td></tr>
-</tbody>
-</table>
+<p>执行侧沿下图五级阶梯按需升级，各模块既可单独拼装，也可继承 <code>Think</code> 开箱使用：</p>
 <figure class="diagram-box">
-<svg class="diagram" viewBox="0 0 680 264" role="img" aria-label="Project Think 架构图：Durable Objects 持久化状态底座与 Tier 0 到 Tier 4 五级执行阶梯">
+<svg class="diagram" viewBox="0 0 680 278" role="img" aria-label="Project Think 架构图：Durable Objects 持久化状态底座与 Tier 0 到 Tier 4 五级执行阶梯">
   <defs>
     <marker id="arr-pt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -73,50 +54,55 @@ await this.runFiber("research", async (ctx) =&gt; {
   <text x="340" y="99" text-anchor="middle" font-size="10.5" fill="var(--muted)">重启回调 · 自动保活</text>
 
   <rect x="454" y="48" width="196" height="58" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1.1"/>
-  <text x="552" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Sub-agents（Facets）</text>
+  <text x="552" y="68" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Subagent（Facets）</text>
   <text x="552" y="84" text-anchor="middle" font-size="10.5" fill="var(--muted)">同节点独立 SQLite</text>
   <text x="552" y="99" text-anchor="middle" font-size="10.5" fill="var(--muted)">强类型 RPC 协作</text>
 
   <line x1="340" y1="120" x2="340" y2="144" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-pt)"/>
   <text x="434" y="136" font-size="11" fill="var(--accent)">显式绑定权限 · 按需升级</text>
 
-  <rect x="16" y="148" width="648" height="102" rx="6" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <rect x="16" y="148" width="648" height="116" rx="6" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
   <text x="32" y="168" font-size="11.5" font-weight="700" fill="var(--ink)">Execution Ladder（从零网络权限逐级叠加）</text>
 
-  <rect x="28" y="178" width="114" height="58" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
+  <rect x="28" y="178" width="114" height="72" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
   <text x="85" y="196" text-anchor="middle" font-size="10.5" font-family="var(--mono)" font-weight="600" fill="var(--accent)">TIER 0</text>
   <text x="85" y="213" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Workspace</text>
   <text x="85" y="228" text-anchor="middle" font-size="10" fill="var(--muted)">SQLite + R2</text>
+  <text x="85" y="243" text-anchor="middle" font-size="9.5" fill="var(--muted)">持久读写 · diff</text>
 
-  <rect x="155" y="178" width="116" height="58" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
+  <rect x="155" y="178" width="116" height="72" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
   <text x="213" y="196" text-anchor="middle" font-size="10.5" font-family="var(--mono)" font-weight="600" fill="var(--accent)">TIER 1</text>
   <text x="213" y="213" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Dynamic Worker</text>
   <text x="213" y="228" text-anchor="middle" font-size="10" fill="var(--muted)">codemode 隔离</text>
+  <text x="213" y="243" text-anchor="middle" font-size="9.5" fill="var(--muted)">无网络跑 LLM JS</text>
 
-  <rect x="284" y="178" width="112" height="58" rx="4" fill="var(--surface)" stroke="var(--line)" stroke-width="1.1"/>
+  <rect x="284" y="178" width="112" height="72" rx="4" fill="var(--surface)" stroke="var(--line)" stroke-width="1.1"/>
   <text x="340" y="196" text-anchor="middle" font-size="10.5" font-family="var(--mono)" font-weight="600" fill="var(--muted)">TIER 2</text>
   <text x="340" y="213" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">npm Bundler</text>
   <text x="340" y="228" text-anchor="middle" font-size="10" fill="var(--muted)">esbuild 打包</text>
+  <text x="340" y="243" text-anchor="middle" font-size="9.5" fill="var(--muted)">按需 import npm</text>
 
-  <rect x="409" y="178" width="114" height="58" rx="4" fill="var(--surface)" stroke="var(--line)" stroke-width="1.1"/>
+  <rect x="409" y="178" width="114" height="72" rx="4" fill="var(--surface)" stroke="var(--line)" stroke-width="1.1"/>
   <text x="466" y="196" text-anchor="middle" font-size="10.5" font-family="var(--mono)" font-weight="600" fill="var(--muted)">TIER 3</text>
   <text x="466" y="213" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Browser Run</text>
   <text x="466" y="228" text-anchor="middle" font-size="10" fill="var(--muted)">无头浏览器</text>
+  <text x="466" y="243" text-anchor="middle" font-size="9.5" fill="var(--muted)">操作无 API 网页</text>
 
-  <rect x="536" y="178" width="116" height="58" rx="4" fill="var(--surface)" stroke="var(--line)" stroke-width="1.1" stroke-dasharray="5 3"/>
+  <rect x="536" y="178" width="116" height="72" rx="4" fill="var(--surface)" stroke="var(--line)" stroke-width="1.1" stroke-dasharray="5 3"/>
   <text x="594" y="196" text-anchor="middle" font-size="10.5" font-family="var(--mono)" font-weight="600" fill="var(--muted)">TIER 4</text>
   <text x="594" y="213" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Sandbox</text>
   <text x="594" y="228" text-anchor="middle" font-size="10" fill="var(--muted)">完整 OS 工具链</text>
+  <text x="594" y="243" text-anchor="middle" font-size="9.5" fill="var(--muted)">git · 编译 · 测试</text>
 
-  <line x1="142" y1="207" x2="152" y2="207" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
-  <line x1="271" y1="207" x2="281" y2="207" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
-  <line x1="396" y1="207" x2="406" y2="207" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
-  <line x1="523" y1="207" x2="533" y2="207" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
+  <line x1="142" y1="214" x2="152" y2="214" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
+  <line x1="271" y1="214" x2="281" y2="214" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
+  <line x1="396" y1="214" x2="406" y2="214" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
+  <line x1="523" y1="214" x2="533" y2="214" stroke="var(--muted)" stroke-width="1.3" marker-end="url(#arr-pt-m)"/>
 </svg>
 <figcaption>Durable Object 管休眠与状态，执行侧从 Tier 0 按需升级，多数轻量动作无需启动完整容器。</figcaption>
 </figure>
 <h2>三种典型场景怎么跑通？</h2>
-<p>切换场景，看 Project Think 在运行时如何落地。</p>
+<p>切换场景，看 Project Think 如何落地。</p>
 <div class="demo" id="think-demo">
   <button type="button" aria-pressed="true">扫描 100 个文件</button><button type="button" aria-pressed="false">长任务重启与等待</button><button type="button" aria-pressed="false">运行时自写工具</button>
   <div class="demo-panel" aria-live="polite"><p>模型不再往返调用 100 次工具，而是写一段 JS 交由 Dynamic Worker 一次性过滤。Cloudflare API MCP 借此只暴露 <code>search()</code> 与 <code>execute()</code>，将工具定义从约 117 万 token 压到约 1,000 token。</p></div>

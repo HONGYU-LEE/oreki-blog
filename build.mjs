@@ -12,8 +12,7 @@ const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
   const a=JSON.parse(meta[1]);
   for(const key of ['date','title','description','category'])if(!a[key])throw Error('Missing '+key+' in '+file);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(a.date)||new Date(a.date).toISOString().slice(0,10)!==a.date)throw Error('Invalid date in '+file);
-  a.image=a.image||'terminal.svg';
-  if(!/^[\w.-]+$/.test(a.image)||!existsSync('assets/'+a.image))throw Error('Missing image '+a.image);
+  if(a.image&&(!/^[\w.-]+$/.test(a.image)||!existsSync('assets/'+a.image)))throw Error('Missing image '+a.image);
   if(a.tags!==undefined&&!Array.isArray(a.tags))throw Error('Invalid tags in '+file);
   a.tags=[...new Set((a.tags||[]).map(t=>String(t).trim()).filter(Boolean))];
   a.body=raw.slice(meta[0].length).trim().replaceAll('{{media}}',()=>esc(mediaBase));

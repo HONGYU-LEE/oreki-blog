@@ -1,5 +1,5 @@
 <!--
-{"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL","DeepSeek"],"description":"拆解 DeepSeek 生产级 Sandbox 平台 DSec，看看单集群如何靠分层按需加载与资源超卖支撑 38 万并发。","image":"servers.svg"}
+{"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL","DeepSeek"],"description":"拆解 DeepSeek DSec：靠分层按需加载与资源超卖撑起 38 万并发 Sandbox。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：<em>DSec (DeepSeek Elastic Compute)</em> 并非对外多租户 Serverless，而是 DeepSeek 内部支撑 V3.2–V4.1 <strong>离线 Agent RL 训练与评测</strong>的专用底座——目标是在自有 CPU 与 3FS 集群上榨干并发，并防住模型钻空子。</p>
@@ -21,25 +21,6 @@
 </ul>
 <h2>DSec 怎么拆解这套架构？</h2>
 <p>DSec 通过统一 SDK（<code>libdsec</code>）暴露四种后端，并将 Container 与 FnCall 套在 QEMU VM 内多加一层内核边界：</p>
-<table>
-<thead><tr><th>后端</th><th>定位与隔离形态</th><th>典型场景</th></tr></thead>
-<tbody>
-<tr><td><code>FnCall</code></td><td>预创建 CPU/GPU 容器，低开销无状态</td><td>OJ 判题、短脚本、算子评测</td></tr>
-<tr><td><code>Container</code></td><td>高密度、快速启动（套在 VM 内运行）</td><td>软件工程、常规工具调用</td></tr>
-<tr><td><code>Firecracker microVM</code></td><td>独立内核强隔离，启动与内存开销中等</td><td>安全敏感任务、强租户隔离</td></tr>
-<tr><td><code>Full VM</code></td><td>QEMU 完整系统，支持 <code>virtio-gpu</code></td><td>GUI 桌面、浏览器、Android 环境</td></tr>
-</tbody>
-</table>
-<div class="cards">
-  <div class="card">
-    <h3>分层组合 + 3FS 按需加载</h3>
-    <p>把基础镜像、workspace、toolkit 拆成独立版本的只读 EROFS 层，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
-  </div>
-  <div class="card">
-    <h3>高密度超卖：内存回收 + CPU 隔离</h3>
-    <p>只读层用 <code>virtio-pmem</code> + DAX 共享宿主机页缓存；可写盘由 <code>DAMON</code> 识别冷页并经 <code>virtio-balloon</code> 归还宿主机（降 21.2% 内存）。CPU 侧把延迟敏感（LS）与普通任务（BE）分级，BE 跑在 <code>SCHED_IDLE</code>，LS 开启 Core Scheduling 把 SMT 延迟膨胀从 45.2% 压到 17.3%。</p>
-  </div>
-</div>
 <figure class="diagram-box">
 <svg class="diagram" viewBox="0 0 680 258" role="img" aria-label="DSec 架构图：无状态控制面、四类 Sandbox 后端与分层存储">
   <defs>
@@ -57,7 +38,7 @@
 
   <rect x="190" y="14" width="474" height="44" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
   <text x="427" y="32" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">无状态控制面：IAM · API Server · Placement Engine · Watcher</text>
-  <text x="427" y="49" text-anchor="middle" font-size="11" fill="var(--muted)">按健康与负载调度 · 利用率超 80% 卸载至云端 VM</text>
+  <text x="427" y="49" text-anchor="middle" font-size="11" fill="var(--muted)">按健康与负载调度 · 溢出卸载云端 VM</text>
 
   <line x1="152" y1="36" x2="185" y2="36" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-dsec)"/>
   <line x1="340" y1="58" x2="340" y2="82" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-dsec)"/>
@@ -67,19 +48,19 @@
 
   <rect x="30" y="116" width="142" height="52" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
   <text x="101" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">FnCall</text>
-  <text x="101" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">预创建 · 短时无状态</text>
+  <text x="101" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">OJ 判题 · 短脚本</text>
 
   <rect x="186" y="116" width="150" height="52" rx="4" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.2"/>
   <text x="261" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Container</text>
-  <text x="261" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">OverlayFS + EROFS</text>
+  <text x="261" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">SWE · 工具调用（套 VM）</text>
 
   <rect x="350" y="116" width="158" height="52" rx="4" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.2"/>
   <text x="429" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Firecracker microVM</text>
-  <text x="429" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">virtio-pmem + DAMON</text>
+  <text x="429" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">独立内核 · 强隔离</text>
 
   <rect x="522" y="116" width="128" height="52" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
   <text x="586" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Full VM</text>
-  <text x="586" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">QEMU · 完整 OS/GUI</text>
+  <text x="586" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">GUI · 浏览器 · Android</text>
 
   <line x1="210" y1="204" x2="210" y2="184" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-dsec)"/>
   <line x1="470" y1="180" x2="470" y2="200" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-dsec-m)"/>
@@ -94,6 +75,17 @@
 </svg>
 <figcaption>DSec 将无状态调度、四类隔离后端与「3FS 按需只读 + 本地可写层」解耦，支撑高并发突发与高密度资源超卖。</figcaption>
 </figure>
+<p>支撑高密度的两项底座改造：</p>
+<div class="cards">
+  <div class="card">
+    <h3>分层组合 + 3FS 按需加载</h3>
+    <p>把基础镜像、workspace、toolkit 拆成独立版本的只读 EROFS 层，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
+  </div>
+  <div class="card">
+    <h3>高密度超卖：内存回收 + CPU 隔离</h3>
+    <p>只读层用 <code>virtio-pmem</code> + DAX 共享宿主机页缓存；可写盘由 <code>DAMON</code> 识别冷页并经 <code>virtio-balloon</code> 归还宿主机（降 21.2% 内存）。CPU 侧把延迟敏感（LS）与普通任务（BE）分级，BE 跑在 <code>SCHED_IDLE</code>，LS 开启 Core Scheduling 把 SMT 延迟膨胀从 45.2% 压到 17.3%。</p>
+  </div>
+</div>
 <h2>三种棘手场景怎么兜底？</h2>
 <p>面对生产中三类典型异常，DSec 与 RL 训练框架协同给出对应兜底机制：</p>
 <ul>
@@ -110,6 +102,9 @@
   </ul>
 </div>
 <blockquote class="notes">
-  <p><strong>延伸视角</strong>：对照 Cloudflare <a href="./project-think.html">Project Think</a>——DSec 专攻离线 RL 突发吞吐与反作弊，Think 专攻在线一对一长尾零闲置成本。</p>
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>站内对照</strong>：对照 Cloudflare <a href="./project-think.html">Project Think</a>——DSec 专攻离线 RL 突发吞吐与反作弊，Think 专攻在线一对一长尾零闲置成本。</li>
+  </ul>
 </blockquote>
 <p>原文链接（2026-09）· <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a></p>

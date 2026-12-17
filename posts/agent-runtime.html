@@ -1,12 +1,12 @@
 <!--
-{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
+{"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。"}
 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：企业团队把长周期 Agent 搬上生产时，自建容器编排与故障恢复成本极高；Anthropic 据此推出托管运行时 <em>Managed Agents</em>，接管这套底层基础设施。</p>
+  <p><strong>背景</strong>：企业团队把长周期 Agent 搬上生产时，自建容器编排与故障恢复成本极高；Anthropic 据此推出托管 Runtime <em>Managed Agents</em>，接管这套底层基础设施。</p>
 </blockquote>
 <p>一个 Agent 正在仓库里修改代码，跑完测试正准备提交补丁，容器突然消失了——换一台机器继续，究竟能接上哪一步？把所有状态都塞进单容器里时，容器一丢，会话进度和工作目录就会一起蒸发。</p>
 <h2>谁负责记住进度？</h2>
-<p>Anthropic 把运行时拆成三部分：</p>
+<p>Anthropic 把 Runtime 拆成三部分：</p>
 <ul>
   <li><strong>Brain（Claude + Harness）</strong>：负责决策和调度工具，运行在容器之外。</li>
   <li><strong>Hands（Sandbox &amp; Tools）</strong>：负责执行命令与读写文件，可随时替换。</li>
@@ -83,8 +83,8 @@ emitEvent(id, event)             // 每步决策与结果持续落盘，凭证�
 </script>
 <h2>拆分带来了什么，又没解决什么？</h2>
 <div class="metrics" aria-label="手脑分离后的首 token 延迟变化">
-  <div class="metric"><strong>-60%</strong><span>首 token 延迟中位数</span></div>
-  <div class="metric"><strong>-90%+</strong><span>首 token 延迟 P95</span></div>
+  <div class="metric"><strong>降低 60%</strong><span>首 token 延迟中位数</span></div>
+  <div class="metric"><strong>降低 90%+</strong><span>首 token 延迟 P95</span></div>
 </div>
 <p>拆分让模型在还用不到 Sandbox 时就能先开始推理。不过这组数据衡量的是开始响应的速度，不能直接推算整个任务缩短了多久。</p>
 <div class="callout">
