@@ -1,15 +1,21 @@
 <!--
 {"title":"容器资源上限如何影响 Agent 评测分数","date":"2026-12-16","category":"Agent Infra","tags":["Eval","Sandbox","Anthropic"],"description":"拆解 Anthropic 对编码 Agent 评测噪声的实验，看看容器资源限制如何影响 benchmark 分数。","image":"servers.svg"}
 -->
-<p>公开榜单前排常只差一两个百分点，却越来越多地直接影响模型选型——这到底是模型能力的差距，还是评测环境的差距？</p>
-<p>静态评测只给输出打分，但 SWE-bench、Terminal-Bench 这类 Agent 评测要在容器里写代码、装依赖、跑测试，运行环境本身就是考题的一部分。Anthropic 固定同一个模型、同一个 Harness 和同一套题，仅调整容器资源上限，在 Terminal-Bench 2.0 上得到了这组关键数字：</p>
+<blockquote class="context">
+  <p><strong>背景</strong>：公开榜单前排常只差 1–2 个百分点，却越来越多地直接决定模型选型；Anthropic 在内部复现 Terminal-Bench 2.0 分差时，定位到了容器资源上限带来的系统性噪声。</p>
+</blockquote>
+<p>SWE-bench、Terminal-Bench 要在容器里写代码、装依赖、跑测试，运行环境本身就是考题的一部分。Anthropic 固定模型、Harness 与题目，仅调容器资源上限，得到如下结果：</p>
 <div class="metrics" aria-label="Terminal-Bench 2.0 核心实验数据">
   <div class="metric"><strong>5.8% → 2.1%</strong><span>1x 到 3x 环境错误率</span></div>
   <div class="metric"><strong>+6 个百分点</strong><span>1x 到不设上限通过率</span></div>
   <div class="metric"><strong>&lt; 3 个百分点</strong><span>未对齐配置需谨慎看待</span></div>
 </div>
 <h2>加资源为什么会改变分数？</h2>
-<p>排查始于复现分差：Anthropic 最初在 GKE 上把每题推荐配置同时设为 <code>requests</code> 和 <code>limits</code>（1x 严格限制），没有峰值缓冲，约 6% 任务死于 Pod 报错或 OOM；而官方榜单所用 Sandbox 允许短时超用。测试从 1x 到不设上限的六档配置后，出现了清晰的分界线：</p>
+<p>Anthropic 最初在 GKE 上把每题推荐配置同时设为 <code>requests</code> 和 <code>limits</code>（1x 严格限制），没有峰值缓冲，约 6% 任务死于 Pod 报错或 OOM；而官方榜单所用 Sandbox 允许短时超用。拆开预留与硬上限后，测试从 1x 到不设上限的六档配置，出现了清晰分界线：</p>
+<pre><code># 1x 严格限制（峰值即 OOM）     # 3x 缓冲上限（校准点：保留预留，给峰值缓冲）
+resources:                      resources:
+  requests: { memory: "2Gi" }     requests: { memory: "2Gi" }
+  limits:   { memory: "2Gi" }     limits:   { memory: "6Gi" }</code></pre>
 <div class="cards">
   <div class="card">
     <h3>阶段一：1x → 3x（修稳定性）</h3>
@@ -65,24 +71,34 @@
 </svg>
 <figcaption>Terminal-Bench 2.0 实测两段走势示意（非等比坐标）：1x 到 3x 主要压低环境错误率，跨过 3x 后额外内存开始明显拉高通过率。</figcaption>
 </figure>
-<h2>切换任务策略，看限额如何偏袒解法</h2>
-<p>原文给出了几类典型任务，切换下方策略观察它们在不同资源上限下的命运。</p>
+<h2>拖动资源上限，看限额如何偏袒解法</h2>
+<p>拖动滑块或点击档位，对比不同容器上限下两类典型任务（<code>bn-fit-modify</code> 与高内存编译/建模题）的表现差异。</p>
 <div class="demo" id="noise">
-<button type="button" aria-pressed="true">重依赖方案（bn-fit-modify）</button><button type="button" aria-pressed="false">轻量标准库方案（bn-fit-modify）</button><button type="button" aria-pressed="false">高内存编译与建模</button>
-<output aria-live="polite">模型默认先安装 pandas、networkx、scikit-learn 等数据科学栈。紧限额（1x）下装包阶段就会 OOM，连一行解题代码都没写就出局；放宽上限后这套解法才能顺利跑通。</output>
+  <button type="button" aria-pressed="true">1x 严格限制</button><button type="button" aria-pressed="false">3x 缓冲上限（校准点）</button><button type="button" aria-pressed="false">不设上限（Uncapped）</button>
+  <div class="demo-range"><input type="range" min="0" max="2" step="1" value="0" aria-label="切换容器资源上限档位"></div>
+  <div class="demo-panel" aria-live="polite">
+    <div class="demo-stats"><span>环境错误率：5.8%</span><span>通过率：基准 (0)</span><span>requests = limits</span></div>
+    <p><strong>重依赖方案受罚，轻量方案胜出</strong>：<code>bn-fit-modify</code> 里默认先装 pandas / networkx / scikit-learn 的模型在装包阶段就会 OOM，一行解题代码未写即出局；改用 Python 标准库手写拟合逻辑的模型则能稳稳过关。</p>
+  </div>
+  <div class="demo-panel" aria-live="polite" hidden>
+    <div class="demo-stats"><span>环境错误率：2.1% (p &lt; 0.001)</span><span>通过率：噪声内波动 (p = 0.40)</span><span>推荐校准点</span></div>
+    <p><strong>消除瞬时峰值误杀，不改考题难度</strong>：短暂装包或子进程内存尖峰不再误杀常规解法，约三分之二的环境崩溃消失；但真正依赖大内存的重策略尚未放开，总通过率相对 1x 仍在统计误差内，不会人为抬高榜单分数。</p>
+  </div>
+  <div class="demo-panel" aria-live="polite" hidden>
+    <div class="demo-stats"><span>环境错误率：0.5%</span><span>通过率：+6 个百分点 (p &lt; 0.01)</span><span>开始改变考题</span></div>
+    <p><strong>解锁重依赖与高内存策略</strong>：像 <code>rstan-to-pystan</code>、<code>compile-compcert</code> 这类吃内存的任务不再被杀，Agent 也能放开起子进程与跑大内存测试；重依赖方案的劣势被抹平，榜单分差开始混入资源红利。</p>
+  </div>
 </div>
 <script>
 {
- const demo=document.getElementById('noise'),buttons=demo.querySelectorAll('button');
- const messages=[
-   demo.querySelector('output').textContent,
-   '绕开重依赖，只用 Python 标准库手写贝叶斯网络拟合逻辑。在 1x 紧限额下就能稳稳过关；但在宽松限额下，它相对重依赖方案的优势会被抹平。',
-   '像 rstan-to-pystan、compile-compcert 这类任务本身吃内存。超过 3x 后，容器不再被杀，Agent 也能放开起子进程和跑内存密集型测试，通过率明显跃升。'
- ];
- buttons.forEach((b,i)=>b.onclick=()=>{
-   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
-   demo.querySelector('output').textContent=messages[i];
- });
+ const demo=document.getElementById('noise'),btns=demo.querySelectorAll('button'),panels=demo.querySelectorAll('.demo-panel'),range=demo.querySelector('input[type="range"]');
+ const set=i=>{
+   range.value=String(i);
+   btns.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));
+   panels.forEach((p,j)=>{p.hidden=j!==i;});
+ };
+ btns.forEach((b,i)=>{b.onclick=()=>set(i);});
+ range.oninput=()=>set(Number(range.value));
 }
 </script>
 <h2>评测与读榜该注意什么？</h2>
@@ -93,6 +109,13 @@
 </ul>
 <div class="callout">
   <p class="callout-title">实验边界</p>
-  <p>该实验目前仅在多款 Claude 模型上复现（方向一致、幅度各异），尚未在非 Claude 模型上严格验证；3x 也只是 Terminal-Bench 2.0 的经验校准值，换一套基准仍需重新标定。</p>
+  <p>实验目前仅在多款 Claude 模型上复现（方向一致、幅度各异），尚未在非 Claude 模型上验证；3x 也只是 Terminal-Bench 2.0 经验值，换基准仍需重标。</p>
 </div>
-<p>原文链接 · <a href="https://www.anthropic.com/research/infrastructure-noise">Quantifying infrastructure noise in agentic coding evals</a></p>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>基准后续演进</strong>：Snorkel AI 在 <a href="https://snorkel.ai/blog/terminal-bench-4-1-hardens-the-verifiers-behind-the-scores/">Terminal-Bench 4.1 复盘</a> 中确认，4.0 已按此法重标资源并放宽超时；压低环境噪声后，瓶颈立刻转向 Verifier 判题可靠性。</li>
+    <li><strong>按生产预算读分</strong>：<a href="https://www.zenml.io/llmops-database/infrastructure-noise-in-agentic-coding-evaluations">ZenML 案例分析</a> 指出，紧限额偏轻量策略、宽限额偏重工具链；选型应贴近自家线上容器预算，而非盲追不设上限高分。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2026-02）· <a href="https://www.anthropic.com/research/infrastructure-noise">Quantifying infrastructure noise in agentic coding evals</a></p>

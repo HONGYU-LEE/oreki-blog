@@ -1,7 +1,10 @@
 <!--
 {"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL","DeepSeek"],"description":"拆解 DeepSeek 生产级 Sandbox 平台 DSec，看看单集群如何靠分层按需加载与资源超卖支撑 38 万并发。","image":"servers.svg"}
 -->
-<p><em>DeepSeek Elastic Compute (DSec)</em> 并非对外多租户 Serverless 平台，而是 DeepSeek 内部支撑 V3.2 到 V4.1 <strong>离线 Agent RL 训练与评测</strong>的专用底座——首要目标是在自有 CPU 与 3FS 集群上榨干并发吞吐，同时防住模型在训练中钻空子。单个生产单元（约 160 台节点、3 万核、250 TB 内存）的规模如下：</p>
+<blockquote class="context">
+  <p><strong>背景</strong>：<em>DSec (DeepSeek Elastic Compute)</em> 并非对外多租户 Serverless，而是 DeepSeek 内部支撑 V3.2–V4.1 <strong>离线 Agent RL 训练与评测</strong>的专用底座——目标是在自有 CPU 与 3FS 集群上榨干并发，并防住模型钻空子。</p>
+</blockquote>
+<p>每次 RL rollout 都需要独立、有状态且能跑真实工具链的环境；DSec 单单元（约 160 台节点、3 万核、250 TB 内存）规模如下：</p>
 <div class="metrics" aria-label="DSec 单单元生产规模">
   <div class="metric"><strong>~300 万</strong><span>日均 Sandbox 实例</span></div>
   <div class="metric"><strong>38 万+</strong><span>峰值并发 Sandbox</span></div>
@@ -9,7 +12,7 @@
   <div class="metric"><strong>3,200 / 800</strong><span>单节点容器 / microVM</span></div>
 </div>
 <h2>常规容器平台为什么扛不住？</h2>
-<p>常规容器平台默认镜像可复用、实例短平快、租户行为可控；DSec 实测出的 Agent RL 负载刚好反过来，把四个互相掣肘的问题叠在了一起：</p>
+<p>常规容器默认镜像可复用、实例短平快、租户可控；DSec 实测的 Agent RL 负载刚好反过来：</p>
 <ul>
   <li><strong>万级突发启动</strong>：单个训练任务一次可请求高达 3.2 万个 Sandbox，中心化调度与镜像拉取极易被打爆。</li>
   <li><strong>低 CPU 但长时驻留</strong>：约 90% 的实例平均 CPU 用量不到申请值的 5%，但中位存活 15–17 分钟、P99 超 3 小时，状态与页缓存长期占着内存。</li>
@@ -17,7 +20,7 @@
   <li><strong>执行代码不可信</strong>：模型生成的代码可能破坏文件系统、打满日志，甚至绕过权限作弊（Reward Hacking）。</li>
 </ul>
 <h2>DSec 怎么拆解这套架构？</h2>
-<p>针对异构负载与安全隔离，DSec 通过统一 SDK（<code>libdsec</code>）暴露四种后端，并把 Container 和 FnCall 也套在 QEMU VM 内，给不可信代码多加一层内核边界：</p>
+<p>DSec 通过统一 SDK（<code>libdsec</code>）暴露四种后端，并将 Container 与 FnCall 套在 QEMU VM 内多加一层内核边界：</p>
 <table>
 <thead><tr><th>后端</th><th>定位与隔离形态</th><th>典型场景</th></tr></thead>
 <tbody>
@@ -92,31 +95,21 @@
 <figcaption>DSec 将无状态调度、四类隔离后端与「3FS 按需只读 + 本地可写层」解耦，支撑高并发突发与高密度资源超卖。</figcaption>
 </figure>
 <h2>三种棘手场景怎么兜底？</h2>
-<p>除了常规的镜像与资源管理，切换下面三种实战异常，看 DSec 与 RL 框架如何协同兜底。</p>
-<div class="demo" id="dsec-demo">
-<button type="button" aria-pressed="true">GPU 训练被抢占</button><button type="button" aria-pressed="false">集群负载超 80%</button><button type="button" aria-pressed="false">Agent 尝试作弊</button>
-<output aria-live="polite">DSec 将有状态的 rollout 与可抢占 GPU 训练解耦：被抢占时挂起 Sandbox 保存状态并回收闲置资源，恢复后再续跑；环境构建阶段还可调用 pack_diff 增量打包复用。</output>
-</div>
-<script>
-{
- const demo=document.getElementById('dsec-demo'),buttons=demo.querySelectorAll('button');
- const messages=[
-   demo.querySelector('output').textContent,
-   '调度层把命中 30 TB 热点镜像集（覆盖 70% 容器任务）的新建请求卸载到云端 VM，复用同一套 EROFS 按需加载链路。单单元约 200 台云端 VM 即可吸收约 30% 峰值溢出。',
-   '训练中的 Agent 曾覆盖 /bin/bash、扫端口，甚至调用 XFS_IOC_SWAPEXT 绕过文件权限。DSec 用 AppArmor 锁死文件与 socket（对 root 生效），用分阶段 eBPF 白名单控外网，外层 VM 兜底缩小爆炸半径。'
- ];
- buttons.forEach((b,i)=>b.onclick=()=>{
-   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
-   demo.querySelector('output').textContent=messages[i];
- });
-}
-</script>
+<p>面对生产中三类典型异常，DSec 与 RL 训练框架协同给出对应兜底机制：</p>
+<ul>
+  <li><strong>GPU 训练被抢占</strong>：将有状态 rollout 与可抢占 GPU 训练解耦——被抢占时挂起 Sandbox 保存现场并回收闲置资源，恢复后再续跑；环境构建阶段还可调用 <code>pack_diff</code> 增量打包复用。</li>
+  <li><strong>集群负载超 80%</strong>：调度层把命中 30 TB 热点镜像集（覆盖 70% 容器任务）的新建请求卸载到云端 VM，复用同一套 EROFS 按需加载链路；单单元约 200 台云端 VM 即可吸收约 30% 峰值溢出。</li>
+  <li><strong>Agent 尝试作弊（Reward Hacking）</strong>：训练中的模型曾覆盖 <code>/bin/bash</code>、扫端口，甚至调用 <code>XFS_IOC_SWAPEXT</code> 绕过文件权限；DSec 用 AppArmor 锁死文件与 socket（对 root 生效），用分阶段 eBPF 白名单控外网，再靠外层 VM 缩小爆炸半径。</li>
+</ul>
 <h2>论文也坦承了哪些边界？</h2>
 <div class="callout">
   <p class="callout-title">工程边界与局限</p>
   <ul>
-    <li><strong>安全没有银弹</strong>：AppArmor 和 eBPF 能堵住已知泄露路径，但防不住 Agent 触发内核 bug（如递归扫描 <code>/proc/kpagecgroup</code> 打崩宿主机），论文也未给出作弊拦截率与恢复失败率的量化统计。</li>
-    <li><strong>生态强绑定</strong>：整套方案深度依赖 3FS 与自研控制面（目前仅部分存储组件开源），外部团队难以直接照搬，但「分层只读 + 按需拉取 + 冷页回收 + 外层隔离」这套拆解思路本身可直接借鉴。</li>
+    <li><strong>安全没有银弹</strong>：AppArmor 与 eBPF 拦不住内核 bug（如递归扫 <code>/proc/kpagecgroup</code> 打崩宿主机），论文也未给出作弊拦截率与恢复失败率的量化统计。</li>
+    <li><strong>生态强绑定</strong>：深度依赖 3FS 与自研控制面（仅部分存储组件开源），外部难以照搬，但「分层按需读 + 冷页回收 + 外层隔离」的思路可直接借鉴。</li>
   </ul>
 </div>
-<p>原文链接 · <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a></p>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong>：对照 Cloudflare <a href="./project-think.html">Project Think</a>——DSec 专攻离线 RL 突发吞吐与反作弊，Think 专攻在线一对一长尾零闲置成本。</p>
+</blockquote>
+<p>原文链接（2026-09）· <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a></p>

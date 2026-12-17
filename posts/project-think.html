@@ -1,7 +1,10 @@
 <!--
 {"title":"Project Think：基于 Durable Objects 的 Agent Runtime 与分级执行","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Cloudflare"],"description":"拆解 Cloudflare Project Think，看看闲时零算力的 Actor 底座与分级执行如何重构长周期 Agent。","image":"terminal.svg"}
 -->
-<p>编程 Agent 证明了「写代码执行」是通用任务的最佳动作层，但大多仍困在本地或常驻 VPS 里。Cloudflare 推出 <em>Project Think</em> 的真实诉求，是承接<strong>面向海量用户的在线、一对一长尾闲置 Agent</strong>（顺势把 Agent 生态拉入自家 Workers / Durable Objects / R2 体系），用休眠 Actor 与分级执行替代动辄启动完整容器。</p>
+<blockquote class="context">
+  <p><strong>背景</strong>：大多数编程 Agent 仍困在本地或昂贵的常驻 VPS 里，难以低成本面向海量用户提供在线「一对一」长尾闲置托管；Cloudflare 据此推出 <em>Project Think</em>，顺势把 Agent 生态拉入自家 Workers / Durable Objects / R2 体系。</p>
+</blockquote>
+<p>编程 Agent 证明了「写代码执行」是通用任务的最佳动作层。Project Think 的思路，是用闲时零算力的休眠 Actor 与分级执行替代动辄启动完整容器：</p>
 <div class="metrics" aria-label="Project Think 核心量化数据">
   <div class="metric"><strong>10,000 → ~100</strong><span>1% 活跃度同时在线实例</span></div>
   <div class="metric"><strong>-99.9%</strong><span>codemode 工具定义 token</span></div>
@@ -25,6 +28,14 @@
     <p>对话按 <code>parent_id</code> 树形存储，支持分叉、保留原文的摘要压缩、FTS5 检索与 Memory 块；子 Agent 同节点隔离，走强类型 RPC。</p>
   </div>
 </div>
+<pre><code>// 长循环经 runFiber 登记并主动打检查点，发版/重启后走回调接续（非透明重放）
+await this.runFiber("research", async (ctx) =&gt; {
+  for (let i = start; i &lt; topics.length; i++) {
+    const out = await analyze(topics[i]);
+    ctx.stash({ step: i + 1, out }); // 落盘到内置 SQLite
+  }
+});
+// 重启触发 onFiberRecovered(ctx)，从 ctx.snapshot 读回进度继续执行</code></pre>
 <blockquote>安全模型从「给整机再封堵」，反转成「默认零网络权限（<code>globalOutbound: null</code>），再通过 binding 逐项授权」。</blockquote>
 <p>执行侧沿五级阶梯按需升级，既可拼装独立包，也可继承 <code>Think</code> 开箱使用：</p>
 <table>
@@ -107,29 +118,30 @@
 <h2>三种典型场景怎么跑通？</h2>
 <p>切换场景，看 Project Think 在运行时如何落地。</p>
 <div class="demo" id="think-demo">
-<button type="button" aria-pressed="true">扫描 100 个文件</button><button type="button" aria-pressed="false">长任务重启与等待</button><button type="button" aria-pressed="false">运行时自写工具</button>
-<output aria-live="polite">模型不再往返调用 100 次工具，而是写一段 JS 交由 Dynamic Worker 一次性过滤。Cloudflare API MCP 借此只暴露 search() 与 execute()，将工具定义从约 117 万 token 压到约 1,000 token。</output>
+  <button type="button" aria-pressed="true">扫描 100 个文件</button><button type="button" aria-pressed="false">长任务重启与等待</button><button type="button" aria-pressed="false">运行时自写工具</button>
+  <div class="demo-panel" aria-live="polite"><p>模型不再往返调用 100 次工具，而是写一段 JS 交由 Dynamic Worker 一次性过滤。Cloudflare API MCP 借此只暴露 <code>search()</code> 与 <code>execute()</code>，将工具定义从约 117 万 token 压到约 1,000 token。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>分钟级循环执行期间由 SDK 自动 <code>keepAlive</code> 防止被驱逐，遇发版或重启按退避策略触发恢复回调并从上次检查点续跑，已完成步骤不重复调用模型；小时级外部任务（CI、视频生成）则记录 job ID 后彻底休眠，等外部回调再唤醒。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>缺少 GitHub 工具时，Agent 运行时写出声明最小权限（仅放行 <code>api.github.com</code> 与 Workspace 读写）的 TS 扩展，由 <code>ExtensionManager</code> 打包加载并持久化，无需发版即可立即调用，且可审计、可撤销。</p></div>
 </div>
 <script>
 {
- const demo=document.getElementById('think-demo'),buttons=demo.querySelectorAll('button');
- const messages=[
-   demo.querySelector('output').textContent,
-   '分钟级循环通过 runFiber() 登记并用 ctx.stash() 打快照，重启后触发 onFiberRecovered 回调，由业务按快照接续；CI 或视频生成等更长任务则存下 job ID 后休眠，等外部回调再唤醒。',
-   '缺少 GitHub 工具时，Agent 运行时写出声明最小权限（仅放行 api.github.com 与 Workspace 读写）的 TS 扩展，由 ExtensionManager 打包加载并持久化，无需发版即可立即调用，且可审计、可撤销。'
- ];
- buttons.forEach((b,i)=>b.onclick=()=>{
-   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
-   demo.querySelector('output').textContent=messages[i];
+ const demo=document.getElementById('think-demo'),btns=demo.querySelectorAll('button'),panels=demo.querySelectorAll('.demo-panel');
+ btns.forEach((b,i)=>b.onclick=()=>{
+   btns.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));
+   panels.forEach((p,j)=>{p.hidden=j!==i;});
  });
 }
 </script>
 <h2>这套方案的边界在哪里？</h2>
 <div class="callout">
-  <p class="callout-title">工程边界与社区实战反馈</p>
-  <ul>
-    <li><strong>Preview 期与平台绑定</strong>：<code>@cloudflare/think</code> 仍在预览阶段，核心收益依赖 DO / Dynamic Workers / R2，难以平移自建；且「最高 100× 效率」是针对轻量 JS 的官方估算，涉及 <code>git</code> 或原生编译仍要升至 Tier 4 Sandbox。</li>
-    <li><strong>社区实战坑（128 MB 上限与重启）</strong>：有生产团队（如 camelAI）复盘指出，单个 DO 仅 128 MB 内存，重度长会话一旦超限容易陷入「唤醒即 OOM 重置」死循环；且每次发版都会重启活跃 DO，频繁写检查点也会推高 SQLite 行读写费用，外部调用仍需应用层保证幂等。</li>
-  </ul>
+  <p class="callout-title">工程边界与局限</p>
+  <p><code>@cloudflare/think</code> 仍在预览阶段，核心收益依赖 DO / Dynamic Workers / R2，难以平移自建；「最高 100× 效率」是针对轻量 JS 的官方估算，涉及 <code>git</code> 或原生编译仍要升至 Tier 4 Sandbox，外部副作用幂等仍需业务兜底。</p>
 </div>
-<p>原文链接 · <a href="https://blog.cloudflare.com/project-think/">Project Think: building the next generation of AI agents on Cloudflare</a></p>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>生产踩坑复盘</strong>：camelAI 在 <a href="https://camelai.com/blog/should-you-build-on-cloudflare">Cloudflare 复盘</a> 中记录，单 DO 128 MB 上限曾让长会话两天 OOM 重置约 2,500 次（Think 也在 <code>pnpm install</code> 时复现），且发版重启活跃 DO、频繁检查点推高 SQLite 行读写费；他们在 <a href="https://camelai.com/blog/the-web-wasnt-built-for-agents">后续架构文</a> 主张只把代码放 Sandbox，Harness 共享进程空闲仅数十 KB。</li>
+    <li><strong>站内对照</strong>：对比 <a href="./dsec-sandbox.html">DSec</a>，前者压低在线一对一闲置成本，后者榨干离线 RL 万级突发吞吐。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2026-04）· <a href="https://blog.cloudflare.com/project-think/">Project Think: building the next generation of AI agents on Cloudflare</a></p>

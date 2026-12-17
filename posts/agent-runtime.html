@@ -1,8 +1,10 @@
 <!--
 {"title":"Agent 的手脑分离与状态外置","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"拆解 Anthropic Managed Agents 的三个核心抽象，看看长任务如何从故障中恢复。","image":"terminal.svg"}
 -->
-<p>一个 Agent 正在仓库里修改代码，跑完测试正准备提交补丁，容器突然消失了——换一台机器继续，究竟能接上哪一步？</p>
-<p>这也是 Anthropic 推出托管运行时 Managed Agents 的出发点：当企业团队把长周期 Agent 搬上生产时，自建容器编排与故障恢复成本极高；而把所有状态塞进单容器里，容器一丢，会话进度和工作目录就会一起蒸发。</p>
+<blockquote class="context">
+  <p><strong>背景</strong>：企业团队把长周期 Agent 搬上生产时，自建容器编排与故障恢复成本极高；Anthropic 据此推出托管运行时 <em>Managed Agents</em>，接管这套底层基础设施。</p>
+</blockquote>
+<p>一个 Agent 正在仓库里修改代码，跑完测试正准备提交补丁，容器突然消失了——换一台机器继续，究竟能接上哪一步？把所有状态都塞进单容器里时，容器一丢，会话进度和工作目录就会一起蒸发。</p>
 <h2>谁负责记住进度？</h2>
 <p>Anthropic 把运行时拆成三部分：</p>
 <ul>
@@ -10,6 +12,11 @@
   <li><strong>Hands（Sandbox &amp; Tools）</strong>：负责执行命令与读写文件，可随时替换。</li>
   <li><strong>Session（事件日志）</strong>：独立保存会话事件，记录已经发生的事情。</li>
 </ul>
+<pre><code>// Managed Agents 通过一组稳定接口解耦三层（可独立替换实现）
+execute(name, input) -&gt; string   // 把容器与 MCP 统一抽象为工具调用
+provision({ resources })         // Sandbox 失效或按需时重建执行环境
+wake(sessionId) / getEvents()    // 新 Harness 按位重读事件流接管进度
+emitEvent(id, event)             // 每步决策与结果持续落盘，凭证走独立 Vault 代理</code></pre>
 <blockquote>把 Harness 移到容器外，只解决了 Sandbox 故障的问题；把 Session 再从 Harness 中拆出来，新的 Harness 才能接管旧任务。</blockquote>
 <figure class="diagram-box">
 <svg class="diagram" viewBox="0 0 680 220" role="img" aria-label="Managed Agents 三层解耦架构图：Session、Brain 与 Hands">
@@ -60,16 +67,17 @@
 <h2>模拟一次故障</h2>
 <p>假设「测试通过」已经写入会话日志，补丁仍在 Sandbox 的临时目录里。切换下面的故障点，观察恢复结果。</p>
 <div class="demo" id="failure">
-<button type="button" aria-pressed="true">Sandbox 宕机</button><button type="button" aria-pressed="false">Harness 宕机</button><button type="button" aria-pressed="false">上下文压缩</button>
-<output aria-live="polite">Harness 仍在运行，可以收到工具错误并请求新 Sandbox。日志保留了测试结果，但若补丁只存在旧磁盘上，还得重新生成补丁并验证。</output>
+  <button type="button" aria-pressed="true">Sandbox 宕机</button><button type="button" aria-pressed="false">Harness 宕机</button><button type="button" aria-pressed="false">上下文压缩</button>
+  <div class="demo-panel" aria-live="polite"><p>Harness 仍在运行，可以收到工具错误并调用 <code>provision()</code> 请求新 Sandbox。日志保留了测试结果，但若补丁只存在旧磁盘上，还得重新生成补丁并验证。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>新的 Harness 通过 <code>wake(sessionId)</code> 与 <code>getEvents()</code> 读取事件日志，定位到最后一次测试结果；若原 Sandbox 仍在且可重新连接，可以检查补丁后继续提交。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>模型当前看到的摘要可能省略了测试细节；Harness 可以按位置切片重读事件日志，把关键测试结果重新放回上下文窗口。</p></div>
 </div>
 <script>
 {
- const demo=document.getElementById('failure'),buttons=demo.querySelectorAll('button');
- const messages=[demo.querySelector('output').textContent,'新的 Harness 用会话 ID 读取事件日志，找到最后一次测试结果。若原 Sandbox 仍在且可重新连接，可以检查补丁后继续提交。','模型当前看到的摘要可能省略了测试细节。Harness 可以按位置重读会话事件，把需要的测试结果再放回上下文。'];
- buttons.forEach((b,i)=>b.onclick=()=>{
-   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
-   demo.querySelector('output').textContent=messages[i];
+ const demo=document.getElementById('failure'),btns=demo.querySelectorAll('button'),panels=demo.querySelectorAll('.demo-panel');
+ btns.forEach((b,i)=>b.onclick=()=>{
+   btns.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));
+   panels.forEach((p,j)=>{p.hidden=j!==i;});
  });
 }
 </script>
@@ -80,10 +88,14 @@
 </div>
 <p>拆分让模型在还用不到 Sandbox 时就能先开始推理。不过这组数据衡量的是开始响应的速度，不能直接推算整个任务缩短了多久。</p>
 <div class="callout">
-  <p class="callout-title">日志之外的工程与托管边界</p>
-  <ul>
-    <li><strong>文件与幂等仍需兜底</strong>：事件日志只记录「之前做了什么」，文件内容仍依赖快照或远端仓库；若外部提交已成功而确认事件未落盘，恢复时需先查远端避免重复提交，原文并未承诺任意操作恰好执行一次。</li>
-    <li><strong>托管形态取舍（工程延伸）</strong>：Managed Agents 本质是面向 Claude 模型的托管服务，省去运维但绑定单一模型厂商且数据驻留平台；若需多模型切换或严苛合规，仍应按同样解耦思路自建。</li>
-  </ul>
+  <p class="callout-title">日志之外的工程边界</p>
+  <p>事件日志只记录「之前做了什么」，文件内容仍依赖快照或远端仓库；若外部提交已成功而确认事件未落盘，恢复时需先查远端避免重复提交，原文并未承诺任意操作恰好执行一次。</p>
 </div>
-<p>原文链接 · <a href="https://www.anthropic.com/research/managed-agents">Scaling Managed Agents: Decoupling the brain from the hands</a></p>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>架构可抄，托管有绑定</strong>：团队普遍认可「手脑分离 + Session 外置」，但托管形态仅限 Claude 且闭源；camelAI 在 <a href="https://camelai.com/blog/how-we-implemented-claude-managed-agents-entirely-on-cloudflare-workers-using-pi-durable">Workers 复刻实践</a> 中指出，多模型切换、零数据留存（ZDR）与私有部署往往倒逼自建；开源方案 Omnara 也在 <a href="https://news.ycombinator.com/item?id=50183892">HN 讨论</a> 中验证了「无状态循环 + 队列」让单 Agent 按需挂载 0 到 N 台执行机的思路。</li>
+    <li><strong>站内对照</strong>：同样把状态与算力解耦，Cloudflare <a href="./project-think.html">Project Think</a> 把底座下沉到休眠 Actor（Durable Objects），而非偏重的托管容器。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2026-04）· <a href="https://www.anthropic.com/research/managed-agents">Scaling Managed Agents: Decoupling the brain from the hands</a></p>

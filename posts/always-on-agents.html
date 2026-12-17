@@ -1,10 +1,13 @@
 <!--
 {"title":"Always-on Agent 的休眠唤醒与跨会话记忆","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory","Anthropic"],"description":"拆解 Anthropic 常驻 Agent 的五个核心组件，看看它如何在休眠与唤醒之间持续推进任务。","image":"hourglass.svg"}
 -->
-<p>随着模型判断力提升与长程任务降本，越来越多团队开始把「人问一句才答一句」的对话 Agent 改造成无人值守的后台助理——凌晨三点接告警 webhook、早上八点跑定时巡检、九点收用户连发三条消息。要跨天接住这些异步事件，Agent 底层真的一直在运行吗？</p>
+<blockquote class="context">
+  <p><strong>背景</strong>：模型判断力提升叠加长程任务降本（如 Opus 5.5 在长程编程基准上单任务成本比 Opus 5 降 78%，常规约降 40%），推动团队把对话式 Agent 改造成后台助理；但直接让普通 Agent 24 小时常驻空转既烧 token，又缺异步调度与无人值守护栏——Anthropic 据此总结了这套外围架构。</p>
+</blockquote>
+<p>凌晨三点收到告警 webhook，早上八点定时任务到点，九点用户又在对话框连发三条消息。如果一个 Agent 要跨天接住这些异步事件，它底层真的一直在运行吗？</p>
 <blockquote>「一直在线」只是用户看到的体验。底层仍是普通的 Agent 循环，绝大多数时间都在休眠、不消耗 token，只由外部事件短暂唤醒（run），做完保存状态再回到休眠。</blockquote>
 <h2>五个核心组件怎么分工？</h2>
-<p>面对客户把现有 Agent 改造成主动后台服务的诉求，Anthropic 在 <em>Building always-on agents</em> 中把这套外围架构拆成五个组件：</p>
+<p>核心循环与普通 Agent 相同，这套休眠唤醒体系主要靠五个外围组件分工：</p>
 <table>
 <thead><tr><th>组件</th><th>职责</th><th>关键机制</th></tr></thead>
 <tbody>
@@ -69,27 +72,6 @@
 </svg>
 <figcaption>所有触发源都经 Inbox 串行唤醒单个 Worker；run 结束后保存状态并回到休眠（0 token），用户回复与定时任务再驱动下一轮循环。</figcaption>
 </figure>
-<h2>模拟一次唤醒</h2>
-<p>切换下面三种场景，看看各组件如何配合。</p>
-<div class="demo" id="cycle">
-<button type="button" aria-pressed="true">用户连发三条消息</button><button type="button" aria-pressed="false">需要人工审批</button><button type="button" aria-pressed="false">Worker 中途崩溃</button>
-<output aria-live="polite">接口快速写入 Inbox 并返回确认。单个 Worker 拉取待处理事件，合并为一次 run 恢复对应 Session，结合 Memory 统一处理，最后通过 Outbox 回复一次。</output>
-</div>
-<script>
-{
- const demo=document.getElementById('cycle'),buttons=demo.querySelectorAll('button');
- const messages=[
-   demo.querySelector('output').textContent,
-   '当前 run 直接结束并保存 Session，把审批请求推给用户。等待期间 Worker 继续处理其他事件；用户确认后，回复作为新事件进入 Inbox，再恢复原 Session 继续执行。',
-   '因为 Inbox 是唯一数据源，未标记完成的事件仍留在表里。新启动的 Worker 会重新拉取该事件并重试，结合 Memory 中已保存的进度继续推进。'
- ];
- buttons.forEach((b,i)=>b.onclick=()=>{
-   buttons.forEach(item=>item.setAttribute('aria-pressed',String(item===b)));
-   demo.querySelector('output').textContent=messages[i];
- });
-}
-</script>
-<h2>落地时还要注意什么？</h2>
 <details class="fold">
   <summary>展开看：自建与 Managed Agents 的职责划分</summary>
   <div class="fold-body">
@@ -97,8 +79,33 @@
     <p>原文也建议先从单 Agent 起步，等任务广度足以覆盖额外 token 成本再拆多 Agent。</p>
   </div>
 </details>
+<h2>模拟一次唤醒</h2>
+<p>切换下面三种场景，看看各组件如何配合。</p>
+<div class="demo" id="cycle">
+  <button type="button" aria-pressed="true">用户连发三条消息</button><button type="button" aria-pressed="false">需要人工审批</button><button type="button" aria-pressed="false">Worker 中途崩溃</button>
+  <div class="demo-panel" aria-live="polite"><p>接口快速写入 Inbox 并返回确认。单个 Worker 拉取待处理事件，合并为一次 run 恢复对应 Session，结合 Memory 统一处理，最后通过 Outbox 回复一次。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>当前 run 直接结束并保存 Session，把审批请求推给用户。等待期间 Worker 继续处理其他事件；用户确认后，回复作为新事件进入 Inbox，再恢复原 Session 继续执行。</p></div>
+  <div class="demo-panel" aria-live="polite" hidden><p>因为 Inbox 是唯一数据源，未标记完成的事件仍留在表里。新启动的 Worker 会重新拉取该事件并重试，结合 Memory 中已保存的进度继续推进。</p></div>
+</div>
+<script>
+{
+ const demo=document.getElementById('cycle'),btns=demo.querySelectorAll('button'),panels=demo.querySelectorAll('.demo-panel');
+ btns.forEach((b,i)=>b.onclick=()=>{
+   btns.forEach((x,j)=>x.setAttribute('aria-pressed',String(j===i)));
+   panels.forEach((p,j)=>{p.hidden=j!==i;});
+ });
+}
+</script>
+<h2>落地时还要注意什么？</h2>
 <div class="callout">
   <p class="callout-title">成本与工程边界</p>
-  <p>Anthropic 在一项长程编程基准上测得 Opus 5.5 单任务成本比 Opus 5 低 78%（常规负载约降 40%），但线上总账单还取决于唤醒频率与缓存命中率；同时，run 执行中途到达新事件怎么处理、外部调用如何保证幂等，仍需要业务侧明确边界。</p>
+  <p>单任务模型降本不等于总账单可控——线上花费高度取决于唤醒频率、初始上下文开销与 Prompt Caching 命中率；同时，run 执行中途到达新事件怎么处理（顺延、合入或中断重跑）、外部调用如何保证幂等，仍需要业务侧明确边界。</p>
 </div>
-<p>原文链接 · <a href="https://claude.com/resources/articles/building-always-on-agents">Building always-on agents</a></p>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>本质是 Durable Execution</strong>：Temporal 在 <a href="https://temporal.io/blog/the-durable-execution-behind-always-on-agents">Always-on Agents 持久化执行剖析</a> 中指出，这五个外围组件相当于把发版恢复、步骤缓存和跨会话状态交回持久化工作流层，也可对照基于 Actor 的 <a href="./project-think.html">Project Think</a>。</li>
+    <li><strong>无人值守的烧钱风险</strong>：<a href="https://www.reddit.com/r/ClaudeAI/comments/1xxdzcf/anthropic_published_a_guide_on_building_alwayson/">r/ClaudeAI 讨论</a> 提醒，普通定时脚本凌晨出错会停下，但无人值守 Agent 可能在错误思路上循环重试直至烧光预算；定时调度除了看时钟，还得绑定额度上限与熔断。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2026-11）· <a href="https://claude.com/resources/articles/building-always-on-agents">Building always-on agents</a></p>
