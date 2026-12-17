@@ -1,0 +1,117 @@
+<!--
+{"title":"Multi-Agent 研究系统的并行压缩与编排容错","date":"2026-12-17","category":"Agent Infra","tags":["Multi-Agent","Context","Anthropic"],"description":"拆解 Anthropic Claude Research 的多 Agent 架构，看看并行上下文压缩、token 成本权衡与编排容错如何落地。","image":"servers.svg"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：Claude Research 需跨 Web、Google Workspace 与 MCP 处理开放式研究，静态 RAG 与单 Agent 串行检索在开放分支与 200k 窗口下很快见顶；Anthropic 据此复盘这套多 Agent 系统从原型到生产的工程实践。</p>
+</blockquote>
+<p>拆解完结论很直白：多 Agent 奏效并非源于「群智涌现」，而是把多个独立上下文窗口当成并行压缩器，拿成倍 token 预算换取探索容量。</p>
+<h2>为什么多 Agent 有效，代价又在哪？</h2>
+<div class="metrics" aria-label="Anthropic 多 Agent 研究系统核心实测数据">
+  <div class="metric"><strong>+90.2%</strong><span>内部评测 vs 单 Opus 4</span></div>
+  <div class="metric"><strong>80%</strong><span>BrowseComp 方差归因 token</span></div>
+  <div class="metric"><strong>~15×</strong><span>相对普通对话的 token 消耗</span></div>
+  <div class="metric"><strong>最高 -90%</strong><span>两级并行对复杂查询耗时</span></div>
+</div>
+<blockquote>BrowseComp 归因中，token 用量、工具调用数与模型选型三项解释了 95% 的性能方差；升级到 Sonnet 4 带来的效率乘数，甚至高于给 Sonnet 3.7 的预算翻倍。</blockquote>
+<p>作为参照，单 Agent 开销已是普通对话的 ~4×，多 Agent 再高出一个量级——经济上只对高价值、可宽搜拆解（breadth-first）或涉及复杂多工具的任务成立。</p>
+<h2>Orchestrator-Worker 架构与并行压缩流</h2>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 322" role="img" aria-label="Anthropic 多 Agent 研究系统架构图：LeadResearcher 持久化计划到外部 Memory 并扇出并行 Subagent 池，大产物旁路直写外存，收敛后交由 CitationAgent 输出带引用报告">
+  <defs>
+    <marker id="arr-ma" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ma-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- LeadResearcher -->
+  <rect x="16" y="16" width="404" height="62" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+  <text x="30" y="38" font-size="12.5" font-weight="700" fill="var(--ink)">LeadResearcher</text>
+  <text x="406" y="38" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">Opus 4 · Extended Thinking</text>
+  <text x="30" y="60" font-size="10.5" fill="var(--muted)">规划策略 · 分配预算与边界 · 综合发现并决定是否追加轮次</text>
+
+  <!-- Memory arrows -->
+  <line x1="420" y1="37" x2="463" y2="37" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ma)"/>
+  <text x="442" y="30" text-anchor="middle" font-size="9.5" fill="var(--accent)">存计划</text>
+  <line x1="466" y1="57" x2="423" y2="57" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-ma-m)"/>
+  <text x="442" y="71" text-anchor="middle" font-size="9.5" fill="var(--muted)">回读</text>
+
+  <!-- External Memory -->
+  <rect x="466" y="16" width="198" height="62" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+  <text x="565" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">External Memory</text>
+  <text x="565" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">持久化计划（防 &gt;200k 截断）</text>
+
+  <!-- Fan-out & Sync Barrier between Lead and Subagent Pool -->
+  <line x1="208" y1="78" x2="208" y2="111" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ma)"/>
+  <line x1="228" y1="114" x2="228" y2="81" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-ma-m)"/>
+  <text x="242" y="100" font-size="10" fill="var(--muted)">每批并行扇出 Subagent / 同步批处理汇合</text>
+
+  <!-- Parallel Subagent Pool -->
+  <rect x="52" y="114" width="612" height="96" rx="6" fill="none" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="64" y="130" font-size="9.5" font-weight="600" fill="var(--muted)">PARALLEL COMPRESSION POOL（各自独立上下文窗口）</text>
+
+  <rect x="62" y="138" width="188" height="62" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="156" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent 1（Sonnet 4）</text>
+  <text x="156" y="176" text-anchor="middle" font-size="10" fill="var(--muted)">并行调工具 · Web / MCP</text>
+  <text x="156" y="191" text-anchor="middle" font-size="10" fill="var(--muted)">按明确边界独立探索</text>
+
+  <rect x="264" y="138" width="188" height="62" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="358" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent 2（Sonnet 4）</text>
+  <text x="358" y="176" text-anchor="middle" font-size="10" fill="var(--muted)">先宽搜再聚焦 · 交替思考</text>
+  <text x="358" y="191" text-anchor="middle" font-size="10" fill="var(--muted)">过滤噪声，仅回传精炼发现</text>
+
+  <rect x="466" y="138" width="188" height="62" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="560" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent N（动态扩缩）</text>
+  <text x="560" y="176" text-anchor="middle" font-size="10" fill="var(--muted)">独立轨迹与工具集隔离</text>
+  <text x="560" y="191" text-anchor="middle" font-size="10" fill="var(--muted)">降低单路径依赖与盲区</text>
+
+  <!-- Left Rail: LeadResearcher -> CitationAgent -->
+  <path d="M28 78 V276 H49" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ma)"/>
+  <text x="36" y="232" font-size="10" font-weight="600" fill="var(--accent)">Lead 收敛退出循环 → 移交草稿与文档</text>
+
+  <!-- CitationAgent -->
+  <rect x="52" y="244" width="296" height="64" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
+  <text x="200" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">CitationAgent → 最终报告</text>
+  <text x="200" y="290" text-anchor="middle" font-size="10.5" fill="var(--muted)">核对文档与研究草稿，为每条论断定位来源引用</text>
+
+  <!-- Pool -> Filesystem bypass -->
+  <line x1="516" y1="210" x2="516" y2="241" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-ma-m)"/>
+  <text x="506" y="232" text-anchor="end" font-size="10" fill="var(--muted)">大产物旁路直写外存，仅回传引用</text>
+
+  <!-- Filesystem / Artifact -->
+  <rect x="368" y="244" width="296" height="64" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="516" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Filesystem / Artifact 外存</text>
+  <text x="516" y="290" text-anchor="middle" font-size="10.5" fill="var(--muted)">绕过主 Agent 复制，减少「传话游戏」失真与开销</text>
+</svg>
+<figcaption>Subagent 池充当带独立窗口的并行压缩过滤器；Lead 先落盘计划防 200k 截断，大产物由 Subagent 直写外存回传引用。</figcaption>
+</figure>
+<h2>从原型到生产，靠什么兜住编排、评测与容错？</h2>
+<p>早期版本曾出现简单查询拉起 50 个 Subagent、无休止检索不存在信源、或单步报错级联跑偏等问题；生产落地真正起作用的是四组工程护栏：</p>
+<table>
+<thead><tr><th>工程维度</th><th>多 Agent 特有失控点</th><th>Anthropic 的落地手段</th></tr></thead>
+<tbody>
+<tr><td><strong>编排与预算控制</strong></td><td>指令模糊导致子任务重叠，或简单问题过度扇出</td><td>委派显式约定目标、输出格式、工具引导与边界；按复杂度分级设总预算（简单 1×3–10 次调用 / 对比 2–4×10–15 / 复杂 10+），每批并行拉起 3–5 Subagent × 各自 3+ 工具并行</td></tr>
+<tr><td><strong>工具接口自优化</strong></td><td>外部 MCP 描述质量参差，Agent 容易误选或反复报错</td><td>引导先短宽查询再收敛、专有工具优先；用 Claude 4 工具测试 Agent 试错并重写缺陷 MCP 描述，使后续任务耗时下降 <strong>40%</strong></td></tr>
+<tr><td><strong>非确定性评测</strong></td><td>同一起点可走不同合法路径，无法按固定步骤断言</td><td>早期用 ~20 条真实查询抓大跨度改动；以<strong>单次调用 LLM-as-judge</strong> 按事实/引用/完整性/信源质量/工具效率打分（状态变更类评<strong>终态</strong>），辅以人工测试抓 SEO 内容农场偏置</td></tr>
+<tr><td><strong>容错、追踪与发版</strong></td><td>长会话有状态、错误易级联，重跑昂贵且发版会打断在跑任务</td><td>确定性重试 + Checkpoint 断点恢复，同时把工具报错透传模型自适应；脱敏追踪决策模式排障；用 <strong>Rainbow Deployments</strong> 保持新旧版本并存切流</td></tr>
+</tbody>
+</table>
+<h2>这套设计的边界在哪里？</h2>
+<div class="callout">
+  <p class="callout-title">工程边界与适用前提</p>
+  <ul>
+    <li><strong>不适合强共享上下文与高依赖任务</strong>：原文明确指出，多数编码任务难以像宽搜一样拆成独立分支，且模型目前不擅长实时互相协调与动态分工。</li>
+    <li><strong>同步批处理瓶颈</strong>：Lead 目前同步等待整批 Subagent 全部返回才能推进，既无法中途纠偏，也易被单个慢长尾拖垮整轮耗时；异步化虽能提速，但会引入状态一致性与错误传播复杂度。</li>
+    <li><strong>评测与成本口径</strong>：+90.2% 来自偏向宽搜并行的内部研究评测（Opus 4 + Sonnet 4 对比单 Opus 4），80% 方差归因来自 BrowseComp；原文给出约 15× token 倍数，但未公开端到端单次金额成本与失败重试放大系数。</li>
+  </ul>
+</div>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>业界反方与收敛</strong>：就在 Anthropic 发文前一天，Devin 团队 Cognition 撰文 <a href="https://cognition.com/blog/dont-build-multi-agents">Don't Build Multi-Agents</a>（2025-06），直指并行 Subagent 因上下文割裂与隐含决策冲突极易脆弱；10 个月后 Cognition 在 <a href="https://cognition.com/blog/multi-agents-working">Multi-Agents: What's Actually Working</a>（2026-04）给出更精确的实证分界——并行写入的 swarm 依然难落地，跑通的是「多 Agent 只读并行探索 + 单线程汇总/写入」的 map-reduce 模式，恰好解释了为何 Anthropic 的只读 Research 收益显著而编码写入仍受限。</li>
+    <li><strong>站内对照</strong>：对比单 Agent 侧用严格前缀缓存保线性开销的 <a href="./codex-agent-loop.html">Codex</a>，以及把事件日志外置云端解耦算力与状态的 <a href="./agent-runtime.html">Managed Agents</a>——多 Agent 研究系统是用多份独立窗口并行换召回，再靠外部 Memory、Checkpoint 与 Rainbow Deployments 补齐可靠性。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2025-06）· <a href="https://www.anthropic.com/research/multi-agent-research-system">How we built our multi-agent research system</a></p>

@@ -1,0 +1,112 @@
+<!--
+{"title":"Context Engineering：对抗 Context Rot 的按需加载与长程压缩","date":"2026-12-17","category":"Agent Infra","tags":["Context","Memory","Anthropic"],"description":"拆解 Anthropic 的 Context Engineering 方法论，看看在有限注意力预算下如何组合按需加载、压缩、笔记与 Subagent 隔离。","image":"hourglass.svg"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：Agent 从单轮问答转向多轮自主调工具后，只雕琢系统提示词已远远不够；Anthropic Applied AI 团队结合 Claude Code 与 Sonnet 4.5 平台实践，系统梳理了面向长周期 Agent 的上下文治理框架。</p>
+</blockquote>
+<p>长周期 Agent 每轮都会把工具输出与历史滚雪球式塞回窗口；本文的唯一主线是把上下文当成有限注意力预算（Attention Budget），在每步推理前只保留最小高信号 token 集合。</p>
+<h2>为什么窗口越大，依然躲不开 Context Rot？</h2>
+<blockquote>标称窗口变大解决不了信息污染——上下文退化（Context Rot）呈连续梯度而非硬悬崖，输入越长越稀释检索精度与长距推理。</blockquote>
+<ul>
+  <li><strong>全注意力稀释</strong>：Transformer 需在 <code>n</code> 个 token 间维护 <code>n²</code> 两两关系，序列拉长必然摊薄注意力聚焦。</li>
+  <li><strong>训练分布偏短</strong>：预训练语料中短序列占主导，处理超长距依赖的专门参数天然不足。</li>
+  <li><strong>位置插值衰减</strong>：用位置编码插值外推窗口长度，会引入 token 位置精度的系统性折损。</li>
+</ul>
+<h2>全景框架与单步入窗控制</h2>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 278" role="img" aria-label="Context Engineering 全生命周期架构图：左侧静态底座与混合按需加载进入有限 Attention Budget，右侧通过 Compaction、Structured Notes 与 Subagent 隔离应对长程污染与溢出">
+  <defs>
+    <marker id="arr-ce" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <text x="16" y="20" font-size="11.5" font-weight="700" fill="var(--ink)">① 单步入窗：控制信噪比</text>
+  <text x="448" y="20" font-size="11.5" font-weight="700" fill="var(--ink)">② 跨长程：对抗污染与溢出</text>
+
+  <!-- Left 1A: Static Base -->
+  <rect x="16" y="34" width="216" height="102" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="28" y="56" font-size="11.5" font-weight="700" fill="var(--ink)">静态底座</text>
+  <text x="220" y="56" text-anchor="end" font-size="10" fill="var(--muted)">低噪稳态</text>
+  <text x="28" y="79" font-size="10.5" fill="var(--muted)">· Prompt 校准至合适海拔</text>
+  <text x="28" y="98" font-size="10.5" fill="var(--muted)">· 最小正交工具集</text>
+  <text x="28" y="117" font-size="10.5" fill="var(--muted)">· 少量典型 Few-shot 示例</text>
+
+  <!-- Left 1B: Dynamic Retrieval -->
+  <rect x="16" y="150" width="216" height="106" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="28" y="172" font-size="11.5" font-weight="700" fill="var(--ink)">混合加载</text>
+  <text x="220" y="172" text-anchor="end" font-size="10" fill="var(--accent)">渐进披露</text>
+  <text x="28" y="195" font-size="10.5" fill="var(--muted)">· 稳态规则启动预注入</text>
+  <text x="28" y="214" font-size="10.5" fill="var(--muted)">· 动态数据仅留轻量引用</text>
+  <text x="28" y="233" font-size="10.5" fill="var(--muted)">· 运行时工具按需拉取</text>
+
+  <!-- Left -> Center arrows -->
+  <line x1="232" y1="85" x2="259" y2="85" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ce)"/>
+  <line x1="232" y1="203" x2="259" y2="203" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ce)"/>
+
+  <!-- Center: Attention Budget -->
+  <rect x="262" y="58" width="156" height="174" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+  <text x="340" y="88" text-anchor="middle" font-size="10" font-family="var(--mono)" font-weight="700" fill="var(--accent)">ATTENTION BUDGET</text>
+  <text x="340" y="113" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">有限上下文窗口</text>
+  <text x="340" y="140" text-anchor="middle" font-size="10.5" fill="var(--muted)">每增 1 token 都耗预算</text>
+  <text x="340" y="159" text-anchor="middle" font-size="10.5" fill="var(--muted)">逼近上限或污染时分流</text>
+  <line x1="280" y1="177" x2="400" y2="177" stroke="var(--line)" stroke-width="1"/>
+  <text x="340" y="199" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">最小高信号 token 集</text>
+  <text x="340" y="218" text-anchor="middle" font-size="10" fill="var(--muted)">每轮推理动态裁剪</text>
+
+  <!-- Center -> Right arrows -->
+  <line x1="418" y1="70" x2="445" y2="70" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ce)"/>
+  <line x1="418" y1="145" x2="445" y2="145" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ce)"/>
+  <line x1="418" y1="220" x2="445" y2="220" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ce)"/>
+
+  <!-- Right 2A: Compaction -->
+  <rect x="448" y="34" width="216" height="66" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="460" y="56" font-size="11.5" font-weight="700" fill="var(--ink)">Compaction</text>
+  <text x="652" y="56" text-anchor="end" font-size="10" fill="var(--accent)">保连续流</text>
+  <text x="460" y="79" font-size="10.5" fill="var(--muted)">清理旧工具输出 + 摘要重启窗口</text>
+
+  <!-- Right 2B: Structured Notes -->
+  <rect x="448" y="112" width="216" height="66" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="460" y="134" font-size="11.5" font-weight="700" fill="var(--ink)">Structured Notes</text>
+  <text x="652" y="134" text-anchor="end" font-size="10" fill="var(--accent)">跨重置续跑</text>
+  <text x="460" y="157" font-size="10.5" fill="var(--muted)">关键状态写窗口外，重置后回读</text>
+
+  <!-- Right 2C: Subagent Isolation -->
+  <rect x="448" y="190" width="216" height="66" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="460" y="212" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent 隔离</text>
+  <text x="652" y="212" text-anchor="end" font-size="10" fill="var(--accent)">并行降噪</text>
+  <text x="460" y="235" font-size="10.5" fill="var(--muted)">独立窗口深挖，仅回传浓缩摘要</text>
+</svg>
+<figcaption>单步控制静态底座与混合加载的信噪比，长程再按任务形态选用压缩、外置笔记或 Subagent 隔离。</figcaption>
+</figure>
+<ul>
+  <li><strong>System Prompt 找准「合适海拔」</strong>：落在硬编码脆弱 if-else 与空泛原则之间——从强模型 + 最小指令起步，按真实失败 trace 增量补充启发式规则与少量典型示例，不堆穷举式边界清单。</li>
+  <li><strong>Tool Set 保持最小正交</strong>：功能重叠会直接制造工具选择歧义，返回值也需精简 token 以利于后续裁剪。</li>
+  <li><strong>预注入 + Just-in-Time 混合</strong>：把高频稳态规则预注入（如 <code>CLAUDE.md</code>），动态数据仅留路径、查询句柄或 URL，运行时靠 <code>glob</code> / <code>grep</code> / <code>head</code> 渐进披露，既绕开陈旧索引，也能借目录层级、命名与时间戳辅助判断。</li>
+</ul>
+<h2>长程任务：三种演化策略怎么选？</h2>
+<table>
+<thead><tr><th>策略</th><th>核心机制与典型实现</th><th>权衡与适用场景</th></tr></thead>
+<tbody>
+<tr><td><strong>Compaction（压缩重启）</strong></td><td>逼近上限时摘要历史并重开窗口（Claude Code 保留架构决策、未解 bug 与最近访问的 5 个文件）；最轻量安全的第一刀是 <strong>Tool Result Clearing</strong>（清掉深层旧工具输出）</td><td>适合密集多轮往返的连续对话；调优须<strong>先保召回再提精度</strong>，压缩过猛会丢失后续才显露关键性的隐性细节</td></tr>
+<tr><td><strong>Structured Notes（外置笔记）</strong></td><td>周期性把计划、计数与依赖写到窗口外（如 <code>NOTES.md</code>、to-do list 或平台 file-based Memory Tool），上下文重置后再回读</td><td>开销极低，可跨数千步保目标连贯（如 Claude 玩宝可梦跨重置续跑）；适合有清晰里程碑的迭代开发</td></tr>
+<tr><td><strong>Subagent 隔离</strong></td><td>主 Agent 管高层规划，专职 Subagent 在干净窗口里消耗数万 token 深搜，仅回传 <strong>1,000–2,000 token</strong> 浓缩摘要</td><td>彻底隔绝底层探索噪声，但编排与 token 成本更高；适合可并行拆解的复杂研究与分析</td></tr>
+</tbody>
+</table>
+<h2>这套方法论的边界在哪里？</h2>
+<div class="callout">
+  <p class="callout-title">工程边界与适用前提</p>
+  <ul>
+    <li><strong>重在心智模型，缺定量阈值</strong>：原文未给出不同模型触发 Compaction 的安全水位或量化压测曲线，具体阈值仍需基于业务 trace 实测校准。</li>
+    <li><strong>Just-in-Time 用延迟换洁净</strong>：运行时渐进检索虽绕开陈旧索引，但明显慢于预检索；若工具接口或导航启发不足，Agent 容易走死胡同、反向消耗大量 token。</li>
+    <li><strong>部分能力与平台绑定</strong>：文中介绍的 Tool Result Clearing 与 file-based Memory Tool 随 Sonnet 4.5 在 Claude Developer Platform 推出，跨模型落地需在自建 Harness 中自行实现。</li>
+  </ul>
+</div>
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>学术实证与生产补盲</strong>：<a href="https://www.trychroma.com/research/context-rot">Chroma Context Rot 报告</a>（2025-07）实测 18 个前沿模型证实退化呈非均匀分布且远早于标称上限；EMNLP 2025 论文 <a href="https://arxiv.org/abs/2510.05381">Context Length Alone Hurts LLM Performance</a>（2025-10）更证明，即便完美检索出全部证据，纯输入长度增长仍会导致推理准确率下降 13.9%–85%（哪怕完全屏蔽无关 token，长距离本身仍带来显著掉点）。生产侧 <a href="https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus">Manus 工程复盘</a>（2025-07）则补出了 Anthropic 未细讲的工程硬坑：为保 KV-Cache 命中不应动态删工具（改用 logit masking）、压缩须可逆（保留 URL/路径而非彻底丢弃）、保留失败报错供模型自纠、并靠持续重写 <code>todo.md</code> 把目标推至尾部对抗中间遗忘。</li>
+    <li><strong>站内对照</strong>：这篇属于方法论总纲；具体工程实现可对照单 Agent 侧靠严格 append-only 守前缀缓存的 <a href="./codex-agent-loop.html">Codex</a>、多 Agent 侧用独立窗口并行压缩的 <a href="./multi-agent-research.html">Multi-Agent 研究系统</a>，以及跨会话记忆落盘的 <a href="./always-on-agents.html">Always-on Agent</a>。</li>
+  </ul>
+</blockquote>
+<p>原文链接（2025-09）· <a href="https://www.anthropic.com/research/effective-context-engineering-for-ai-agents">Effective context engineering for AI agents</a></p>
