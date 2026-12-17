@@ -1,7 +1,9 @@
 <!--
 {"title":"Harness Engineering：长周期 Agent 的任务交接与独立验收","date":"2026-12-17","category":"Agent Infra","tags":["Harness","Multi-Agent","Anthropic"],"description":"用功能清单交接未完成的工作，再让独立评审按用户路径复测，找出开发者自测时遗漏的缺陷。"}
 -->
-<blockquote class="context"><p><strong>背景</strong>：Anthropic 尝试让 Claude 连续工作数小时，从几句话的需求出发，独立交付一个可用的全栈应用。</p></blockquote>
+<blockquote class="context">
+  <p><strong>背景</strong>：Anthropic Labs 连续两期实验探索让 Claude 自主运行数小时、从几句话需求交付可用全栈应用——从单 Agent 跨会话交接演进到多 Agent 独立验收，并随模型代际升级逐项检验哪些脚手架仍不可或缺。</p>
+</blockquote>
 
 <p>在它做出的游戏编辑器里，地图上有矩形填充按钮，代码里有 <code>fillRectangle</code> 函数。实际拖动鼠标，只有起点和终点两格变了颜色。松开鼠标时，编辑器没有正确调用填充函数。</p>
 <p>如果进度文件里只写着「已实现矩形填充」，下一轮 Agent 会跳过这个功能。<strong>交接解决了遗忘，也可能把误判一起传下去。</strong></p>
@@ -18,57 +20,79 @@
   </tbody>
 </table>
 
-<p>在复刻 Claude 的实验里，清单列了 200 多项功能。每轮编码结束后，Agent 要实际验证用户操作，再把对应条目的 <code>passes</code> 改为 <code>true</code>，提交代码并更新日志。提示词要求它只改通过状态，降低它删掉难项或放宽标准的风险。</p>
+<p>在复刻 claude.ai 的实验里，清单列了 200 多项功能。每轮编码结束后，Agent 要实际验证用户操作，再把对应条目的 <code>passes</code> 改为 <code>true</code>，提交代码并更新日志。提示词要求它只改通过状态，降低它删掉难项或放宽标准的风险。</p>
 
 <h2>谁来判断功能已经完成</h2>
 <p>清单能固定目标，但实现者容易沿着自己写过的代码自测。直接调用填充函数，即便断言全部通过，也测不出松开鼠标时有没有触发它。后续实验里，Anthropic 把验收交给独立的 Evaluator，让它在编码前就和 Generator 约定本轮的验收标准，写成一份 Sprint Contract。</p>
 
 <figure class="diagram-box">
-  <svg class="diagram" viewBox="0 0 456 242" role="img" aria-label="Opus 4.5 全栈实验中，Planner 产出规格，Generator 和 Evaluator 约定验收条件。实现后由 Evaluator 实测，失败则返回修复，通过则进入下一轮。">
-    <defs><marker id="qa-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="var(--accent)"/></marker></defs>
-    <g fill="var(--wash)" stroke="var(--line)">
-      <rect x="5" y="6" width="161" height="62" rx="7"/>
-      <rect x="209" y="6" width="242" height="62" rx="7"/>
-      <rect x="209" y="108" width="242" height="54" rx="7"/>
-      <rect x="5" y="108" width="161" height="54" rx="7" stroke="var(--accent)"/>
-      <rect x="5" y="200" width="161" height="38" rx="7"/>
+  <svg class="diagram" viewBox="0 0 680 232" role="img" aria-label="Opus 4.5 全栈实验中，Planner 产出规格，Generator 和 Evaluator 约定验收条件。实现后由 Evaluator 实测，失败则返回修复，通过则进入下一轮。">
+    <defs>
+      <marker id="arr-qa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="24" y="14" width="210" height="54" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="129" y="36" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">Planner</text>
+    <text x="129" y="54" text-anchor="middle" font-size="10.5" fill="var(--muted)">将简短需求扩为高阶产品规格</text>
+
+    <rect x="316" y="14" width="340" height="54" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="486" y="36" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">Generator + Evaluator</text>
+    <text x="486" y="54" text-anchor="middle" font-size="10.5" fill="var(--muted)">编码前协商 Sprint Contract（约定本轮验收条件）</text>
+
+    <rect x="316" y="102" width="340" height="50" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="486" y="123" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">Generator 实现与自测</text>
+    <text x="486" y="141" text-anchor="middle" font-size="10.5" fill="var(--muted)">按契约编码、提交 Git 并先自检</text>
+
+    <rect x="24" y="102" width="210" height="50" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="129" y="123" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">Evaluator 实测应用</text>
+    <text x="129" y="141" text-anchor="middle" font-size="10.5" fill="var(--muted)">Playwright MCP · API · DB</text>
+
+    <rect x="24" y="186" width="210" height="36" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="129" y="209" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">进入下一轮开发</text>
+
+    <g fill="none" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-qa)">
+      <path d="M234 41 H311"/>
+      <path d="M486 68 V99"/>
+      <path d="M316 127 H239"/>
+      <path d="M100 152 V183"/>
+      <path d="M176 152 V174 H486 V155"/>
     </g>
-    <g fill="none" stroke="var(--accent)" stroke-width="1.7" marker-end="url(#qa-arrow)">
-      <path d="M166 37H206"/><path d="M330 68V105"/><path d="M209 135H169"/>
-      <path d="M85 162V197"/><path d="M133 162V180H330V165"/>
-    </g>
-    <g fill="var(--ink)" text-anchor="middle" font-size="17">
-      <text x="85" y="29">Planner</text><text x="85" y="54">产品规格</text>
-      <text x="330" y="29">Generator + Evaluator</text><text x="330" y="54">约定本轮验收条件</text>
-      <text x="330" y="141">Generator 实现与自测</text>
-      <text x="85" y="128">Evaluator</text><text x="85" y="153">实测应用</text>
-      <text x="85" y="225">下一轮开发</text>
-      <g fill="var(--accent)"><text x="50" y="187">通过</text><text x="308" y="207">失败，附复现步骤</text></g>
-    </g>
+    <text x="90" y="173" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">通过</text>
+    <text x="355" y="193" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent)">失败，附复现步骤返回修复</text>
   </svg>
   <figcaption>Opus 4.5 全栈实验。Planner 约束产品要交付什么，具体怎么实现留给 Generator，避免早期设计错误沿规格一路传递。</figcaption>
 </figure>
 
-<p>第 3 轮单是关卡编辑器就列了 27 条验收条件。Evaluator 通过 Playwright MCP 操作运行中的应用，必要时再查 API 和数据库。把其中的矩形填充条件写成可复测的例子，就能看出差别。</p>
-<blockquote><p>选中一种地砖，从左上角拖到右下角，框出 3 × 4 的区域。松开鼠标后，检查区域内 12 格是否全部换成了选中的地砖。</p></blockquote>
+<p>第 3 轮单是关卡编辑器就列了 27 条验收条件。Evaluator 通过 Playwright MCP 操作运行中的应用，必要时再查 API 和数据库。把矩形填充具体化为一条可复测的契约条目，就能看出它与直接测函数的差别：</p>
+<pre><code>// Sprint Contract 验收条目示意（按用户交互路径而非直接调函数）
+动作：选中一种地砖，从左上角拖到右下角框出 3 × 4 区域并松开鼠标
+断言：区域内 12 格全部换为选中地砖（暴露 fillRectangle 在 mouseUp 未触发）</code></pre>
 <p>功能、产品深度、视觉设计和代码质量四项评分中，任一项低于门槛就要返工。但评审也可能放水。早期 Evaluator 已经发现缺陷，却又说服自己「影响不大」并放行。作者逐次回看评审日志，找出与人工判断不一致的案例，再修订评审指令。拆开角色之后，仍要校准判定标准。</p>
 
 <h2>模型升级后，哪些环节可以撤掉</h2>
 <ul>
-  <li><strong>Sonnet 4.5</strong> 在上下文将满时会提前收尾，压缩历史也未能解决。主动重开 Session 有效，代价是每轮都要完整交接。</li>
-  <li><strong>Opus 4.5</strong> 很少再提前收尾，自动压缩便能维持连续开发。此时仍按轮验收，可见切分任务和重置上下文是两个独立选择。</li>
-  <li><strong>Opus 4.6</strong> 取消了固定轮次，等整个应用完成后再集中验收。Planner 得以保留，因为直接把简短需求交给实现者，它会缩小产品范围。</li>
+  <li><strong>Sonnet 4.5</strong> 在上下文将满时会出现「上下文焦虑（context anxiety）」并提前收尾，原地压缩也未能消除。主动清窗重开 Session（Context Reset）有效，代价是每轮都要完整交接。</li>
+  <li><strong>Opus 4.5</strong> 很少再提前收尾，自动压缩便能维持连续开发。此时仍按 Sprint 分段验收，可见切分任务和重置上下文是两个独立选择。</li>
+  <li><strong>Opus 4.6</strong> 撤掉了按单功能切分的 Sprint 与 Sprint Contract，让 Builder 先连续跑完整个应用（约 2 小时），再进入多轮集中 QA 与返工（DAW 实验中跑了 3 轮 Build/QA，共耗时 3 小时 50 分钟、124.70 美元）。Planner 得以保留，因为直接把简短需求交给实现者时，它仍会缩小产品范围。</li>
 </ul>
 
 <h2>效果与边界</h2>
 <p>同一条游戏编辑器需求下，Opus 4.5 单独运行花了 20 分钟、9 美元，进入游戏后角色无法移动。完整 Harness 花了 6 小时、200 美元，角色能走能跳，但生成的关卡里仍有一道翻不过去的墙。</p>
 <div class="callout">
-  <p class="callout-title">如何判断一次额外验收值不值</p>
-  <p>两次运行交付的功能范围和投入都不同，无法据此算出 Evaluator 的独立收益。更有用的做法是固定任务与验收集，每次只撤一个环节，观察哪些缺陷重新出现，再对照节省的时间和成本。</p>
+  <p class="callout-title">Evaluator 的边界与取舍方法</p>
+  <ul>
+    <li><strong>只在能力边界外划算</strong>：两次游戏编辑器运行交付的功能范围和投入都不同，无法据此算出 Evaluator 的独立收益；Opus 4.6 实验也表明，当任务已落在模型单干可靠范围内时，独立验收反而变成多余开销。更有用的做法是固定任务与验收集，每次只撤一个环节，对照重新出现的缺陷与节省的时间成本。</li>
+    <li><strong>模型 QA 仍有盲区</strong>：即便多轮校准，Evaluator 仍可能漏掉深层嵌套交互问题；在依赖感官判断的场景（如 DAW 音乐应用里模型听不到声音），QA 闭环也无法可靠评估真实听感。</li>
+  </ul>
 </div>
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
-  <ul><li><a href="https://cursor.com/blog/scaling-agents">Cursor 的并行编码实验</a>也在每轮末尾安排了评审，但它负责判断整个项目是否继续迭代。这个决策与单项功能能否验收通过可以分开。</li></ul>
+  <ul>
+    <li><strong>评审粒度拆分</strong>：<a href="https://cursor.com/blog/scaling-agents">Cursor 的并行编码实验</a>也在每轮末尾安排了 Judge Agent，但它负责判断整个项目是否继续迭代、并在下轮清窗重开，说明「全局推进决策」与「单项功能验收」可以分开。</li>
+    <li><strong>站内对照</strong>：关于长程任务里压缩、外置笔记与子 Agent 隔离的一般权衡，可对照 <a href="./context-engineering.html">Agent 上下文工程：有限注意力预算下的信息管理</a>。</li>
+  </ul>
 </blockquote>
 
 <div class="sources">

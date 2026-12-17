@@ -1,7 +1,9 @@
 <!--
 {"title":"Agent 工具调用：按需发现与代码化执行","date":"2026-12-17","category":"Agent Infra","tags":["Tool Use","MCP","Anthropic"],"description":"高频流程封装成工具，临时组合交给代码处理，只把模型下一步决策需要的结果送回上下文。"}
 -->
-<blockquote class="context"><p><strong>背景</strong>：当一个 Agent 接入多个 MCP 服务，工具定义会在任务开始前占用上下文，执行期间还要不断追加各次调用的返回值。</p></blockquote>
+<blockquote class="context">
+  <p><strong>背景</strong>：Agent 接入数十个 MCP 服务后，工具定义前置占窗、中间返回值持续膨胀成为普遍瓶颈；Anthropic 在 Claude Developer Platform 上推出高阶工具调用能力，Cloudflare 则依托 Workers 提出 Code Mode，两条路线共同收敛到「按需发现 + 代码化执行」。</p>
+</blockquote>
 
 <p>「工程部上季度谁的差旅费超了预算？」Anthropic 的例子里，团队有 20 人，预算按职级划分。最终名单只有两三个人。可按逐次调用的方式，它会先读完 2,000 多条报销明细。</p>
 <p>这里有两笔独立的开销。<strong>找到正确的工具之前，模型要读多少定义？找到之后，又有多少数据必须经过模型？</strong></p>
@@ -21,33 +23,42 @@
   <li><strong>Tool Search</strong> 保留常用工具，把长尾工具标为 <code>defer_loading</code>。模型先搜索，再加载命中工具的完整定义。代价是首次使用前多一次查找。</li>
   <li><strong>MCP 代码模块</strong> 把服务组织成目录、工具映射成函数。模型先列目录，再按需读取函数签名和实现，无需预先展开整棵目录树。</li>
 </ul>
-<p>如果模型已找对工具，却总把参数填错，继续调搜索就没有帮助了。JSON Schema 能规定季度是字符串，调用示例 <code>get_expenses("u123", "Q3")</code> 则直接展示了员工标识和季度的写法。参数之间有依赖时，可以用 <code>input_examples</code> 展示合法组合。</p>
+<p>如果模型已找对工具，却总把参数填错，继续调搜索就没有帮助了。JSON Schema 能规定季度是字符串，但表达不了编号约定与可选字段组合；调用示例（如 <code>get_expenses("u123", "Q3")</code>）能直接展示员工标识与季度的写法，参数之间有依赖时可用 <code>input_examples</code> 给出合法组合。</p>
 
 <h2>让代码接手中间结果</h2>
 <p>在 Anthropic 的 Programmatic Tool Calling（PTC）里，模型写出一段 Python 程序。程序按职级去重查预算，并发拉取每个人的明细，在执行环境内求和、比较，最后只打印超支名单。</p>
 
 <figure class="diagram-box">
-  <svg class="diagram" viewBox="0 0 454 262" role="img" aria-label="Claude 写出 Python 程序，程序向客户端请求查询工具。明细返回执行环境，只有汇总后的超支名单进入模型上下文。">
-    <defs><marker id="tool-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="var(--accent)"/></marker></defs>
-    <g fill="var(--wash)" stroke="var(--line)">
-      <rect x="5" y="6" width="444" height="42" rx="7"/>
-      <rect x="5" y="96" width="444" height="70" rx="7" stroke="var(--accent)"/>
-      <rect x="5" y="214" width="444" height="42" rx="7"/>
-    </g>
-    <g fill="none" stroke="var(--accent)" stroke-width="1.7" marker-end="url(#tool-arrow)">
-      <path d="M50 48V93"/><path d="M404 96V51"/>
-      <path d="M50 166V211"/><path d="M404 214V169"/>
-    </g>
-    <g font-size="17" text-anchor="middle" fill="var(--ink)">
-      <text x="227" y="33" font-weight="600">Claude 上下文</text>
-      <text x="227" y="122" font-weight="600">Python 执行环境</text>
-      <text x="227" y="148">按职级查限额 · 按人求和 · 筛选超支项</text>
-      <text x="227" y="241">客户端执行工具 · 人员 / 报销 / 预算</text>
-      <g fill="var(--accent)">
-        <text x="118" y="78">生成程序</text><text x="332" y="78">超支名单</text>
-        <text x="118" y="196">多次调用</text><text x="303" y="196">明细与预算限额</text>
-      </g>
-    </g>
+  <svg class="diagram" viewBox="0 0 680 238" role="img" aria-label="Claude 写出 Python 程序，程序向客户端请求查询工具。明细返回执行环境，只有汇总后的超支名单进入模型上下文。">
+    <defs>
+      <marker id="arr-tu" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-tu-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="100" y="14" width="480" height="44" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="340" y="34" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">Claude 上下文</text>
+    <text x="340" y="50" text-anchor="middle" font-size="10.5" fill="var(--muted)">只接收最终超支名单，免读 2,000+ 条原始报销明细</text>
+
+    <line x1="230" y1="58" x2="230" y2="89" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-tu)"/>
+    <text x="218" y="78" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">生成 Python 程序</text>
+    <line x1="450" y1="92" x2="450" y2="61" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-tu)"/>
+    <text x="462" y="78" text-anchor="start" font-size="10.5" font-weight="600" fill="var(--accent)">仅回传超支名单</text>
+
+    <rect x="100" y="92" width="480" height="58" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="340" y="115" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">Python 执行环境（PTC）</text>
+    <text x="340" y="136" text-anchor="middle" font-size="11" fill="var(--muted)">按职级去重查限额 · 并发拉取明细 · 本地求和与筛选</text>
+
+    <line x1="230" y1="150" x2="230" y2="181" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-tu)"/>
+    <text x="218" y="170" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">并发请求工具调用</text>
+    <line x1="450" y1="184" x2="450" y2="153" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-tu-m)"/>
+    <text x="462" y="170" text-anchor="start" font-size="10.5" fill="var(--muted)">明细与限额直回程序</text>
+
+    <rect x="100" y="184" width="480" height="40" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="340" y="209" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">客户端执行工具 · 人员 / 报销明细 / 预算限额</text>
   </svg>
   <figcaption>PTC 中的自定义工具仍由客户端执行。20 次按人查询可以并发，仍然是 20 次请求，但模型无需逐次读取明细、决定下一步。</figcaption>
 </figure>
@@ -57,19 +68,26 @@
   <thead><tr><th>调用方案</th><th>执行环境与工具访问路径</th></tr></thead>
   <tbody>
     <tr><td>PTC</td><td>Python 在平台托管的执行环境中运行。客户端用 <code>allowed_callers</code> 指定可供程序调用的工具，收到请求后执行并回传结果。</td></tr>
-    <tr><td>Code Mode</td><td>Cloudflare 把 MCP 工具映射为 TypeScript 接口。生成的 JavaScript 在动态 Worker 的 V8 Isolate 中运行，经 RPC 调用父 Worker 暴露的绑定，无需通用网络访问。</td></tr>
+    <tr><td>Code Mode</td><td>Cloudflare 把 MCP 工具映射为 TypeScript 接口。生成的 JavaScript 在 Dynamic Worker 的 V8 Isolate 中运行，经 RPC 调用父 Worker 暴露的绑定，无需通用网络访问。</td></tr>
   </tbody>
 </table>
 
 <h2>效果与边界</h2>
-<p>Anthropic 的内部测试显示，加入调用示例后，复杂参数填写准确率从 72% 提高到 90%。在复杂研究任务上，PTC 将平均 token 用量从 43,588 降至 27,297，降低约 37%。两组测试的任务不同，差旅查询只是流程示例。</p>
+<p>Anthropic 内部测试显示：50+ MCP 工具场景下，Tool Search 将前置上下文开销从约 77K 降至 8.7K token（降低约 85%），MCP 评测准确率在 Opus 4 上从 49% 升至 74%、Opus 4.5 上从 79.5% 升至 88.1%；加入 <code>input_examples</code> 后复杂参数准确率从 72% 提高到 90%；在复杂研究任务上，PTC 将平均 token 用量从 43,588 降至 27,297（降低约 37%）。三组测试的任务不同，差旅查询只是流程示例。</p>
 <div class="callout">
-  <p class="callout-title">何时值得引入代码执行</p>
-  <p>如果下一步取决于金额、状态码或分页游标，程序可以直接推进。如果要读懂报销备注才能判断是否属于例外，就应把相关记录交回模型。只有一两次短查询时，生成代码、启动隔离环境和处理执行失败的成本也要算进去。</p>
+  <p class="callout-title">适用门槛与工程边界</p>
+  <ul>
+    <li><strong>按需发现的门槛与缓存</strong>：工具少于 10 个或定义不到 10K token 时，多一次搜索往返往往得不偿失；<code>defer_loading</code> 不击穿 Prompt Caching 的前提是把长尾定义完全排除在初始前缀外、仅在命中后追加，而非原地改写工具表。</li>
+    <li><strong>代码化执行的边界</strong>：下一步取决于金额、状态码或分页游标时适合交给程序；若要读懂报销备注才能判断是否属于例外，仍应把相关记录交回模型。只有一两次短查询时，生成代码、起隔离环境与处理执行失败的成本也要算进去。</li>
+    <li><strong>平台绑定</strong>：<code>defer_loading</code>、<code>allowed_callers</code> 与 <code>input_examples</code> 均属 Claude Developer Platform 的 beta API 特性而非 MCP 协议标准，跨模型落地需在自建 Harness 中实现。</li>
+  </ul>
 </div>
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
-  <ul><li><a href="https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/">Simon Willison 对提示注入风险的分析</a>提醒我们同时检查私有数据、不可信内容和对外发送能力。放回差旅场景，即使程序不能直接联网，已授权的发信工具也可能成为数据出口。</li></ul>
+  <ul>
+    <li><strong>安全边界</strong>：<a href="https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/">Simon Willison 对提示注入风险的分析</a>提醒同时检查「私有数据、不可信内容与对外发送」三要素。放回差旅场景，即使程序不能直接联网，已授权的发信或工单工具仍可能成为数据出口。</li>
+    <li><strong>站内对照</strong>：Cloudflare 将 Code Mode 落地在 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a> 的 Dynamic Worker 阶梯上；单 Agent 如何靠只追加守住前缀缓存，可对照 <a href="./codex-agent-loop.html">Codex：无状态 Agent Loop 的 Prompt 结构与前缀缓存</a>。</li>
+  </ul>
 </blockquote>
 
 <div class="sources">
