@@ -442,3 +442,37 @@ input[type="search"] { flex: 1; min-width: 0; padding: .5rem .25rem; border: 0; 
   .brand-mark { display: none; }
   .row { gap: .6rem; }
 }
+
+/* Article concept navigation and related reading */
+.prose .concepts {margin:1.45rem 0 1.1rem; container-type:inline-size}
+.concepts .concept-bar {display:flex; align-items:center; gap:.48rem; margin-bottom:.72rem; font-size:.9rem; color:var(--muted)}
+.concepts .concept-bar svg {color:var(--accent);width:1.16rem;height:1.16rem}
+.concepts .concept-count {margin-left:auto; font-size:.84rem}
+.concepts button {background:var(--surface);border:1px solid var(--line);border-radius:.45rem;color:var(--accent);line-height:1;width:2rem;height:2rem;display:none;font-size:1.22rem}
+.concepts.has-overflow .concept-bar button {display:block}
+.concepts button:disabled {opacity:.4;cursor:default}
+.concepts .concept-track {display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-auto-columns:calc((100% - 1.4rem)/3);gap:.7rem;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:thin}
+.prose .concepts .concept-card {display:flex;flex-direction:column;gap:.4rem;scroll-snap-align:start;border:1px solid var(--line);border-radius:.65rem;background:var(--surface);padding:.9rem 1rem .78rem;color:var(--ink);text-decoration:none}
+.concepts .concept-card:focus-visible {outline-offset:-3px}
+.concepts .concept-card:is(:hover,:focus-visible), .prose .related-post:is(:hover,:focus-visible) {border-color:var(--accent);background:var(--wash)}
+.concepts .concept-card strong {font-size:1.02rem;line-height:1.4}
+.concepts .concept-card span {font-size:.91rem;line-height:1.62;color:var(--muted)}
+.concepts .concept-card small {color:var(--accent);font-size:.8rem;margin-top:auto;padding-top:.25rem;align-self:flex-end}
+.concepts .concept-card small::after {content:" ↘"}
+.prose .concept-target {scroll-margin-top:1.5rem}
+@media (prefers-reduced-motion: no-preference) {
+  .prose .concept-target:target {animation:concept-locate 1.6s ease-out}
+  @keyframes concept-locate {0%,35% {background-color:var(--wash)} 100% {background-color:transparent}}
+}
+.prose .related-post {display:block;position:relative;padding:1rem 2.5rem 1rem 1.1rem;border-radius:.58rem;border:1px solid var(--line);background:var(--surface);text-decoration:none;margin-top:1rem;line-height:1.55}
+.prose .related-post small {display:block;font-size:.81rem;font-weight:600;color:var(--muted);margin-bottom:.28rem}
+.prose .related-post::after {content:"→";position:absolute;right:1.05rem;inset-block:0;display:flex;align-items:center;font-size:1.3rem}
+.concepts .concept-track:where(:has(.concept-card:nth-child(4):last-child)) {grid-auto-columns:calc((100% - .7rem)/2)}
+@container (max-width: 39rem) {
+  .concepts .concept-track {grid-auto-columns:calc((100% - .7rem)/2)}
+}
+@container (max-width: 27rem) {
+  .concepts .concept-track {grid-auto-columns:89%}
+  .concepts .concept-bar {gap:.36rem}
+}
+@media print { .concepts .concept-track {grid-auto-flow:row;grid-template-columns:1fr 1fr;overflow:visible} .concepts.has-overflow .concept-bar button {display:none} }

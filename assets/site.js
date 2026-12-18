@@ -115,3 +115,22 @@ if (articleContents && outline) {
     }
   }
 }
+
+for (const root of document.querySelectorAll('.concepts')) {
+  const track=root.querySelector('.concept-track');
+  const [prev,next]=root.querySelectorAll('button');
+  const refresh=()=>{
+    root.classList.toggle("has-overflow",track.scrollWidth>track.clientWidth+2);
+    prev.disabled=track.scrollLeft<2;
+    next.disabled=track.scrollLeft+track.clientWidth>=track.scrollWidth-2;
+  };
+  const shift=direction=>{
+    const stride=track.firstElementChild.getBoundingClientRect().width+parseFloat(getComputedStyle(track).columnGap);
+    track.scrollBy({left:stride*direction,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  };
+  prev.onclick=()=>shift(-1);
+  next.onclick=()=>shift(1);
+  track.addEventListener('scroll',refresh,{passive:true});
+  new ResizeObserver(refresh).observe(track);
+  refresh();
+}
