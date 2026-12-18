@@ -35,14 +35,30 @@ if(select){
   const tagButtons=[...document.querySelectorAll('.tag-bar .tag')];
   const entryTags=[...document.querySelectorAll('.entry .tag[data-tag]')];
   const entries=[...document.querySelectorAll('.entry')];
+  const sorting=$('.sort-options');
+  const sortButtons=[...document.querySelectorAll('.sort-options button')];
   const emptyFeed=$('#empty-feed');
   const resetBtn=$('#reset-filter');
   const validTags=new Set(tagButtons.map(b=>b.dataset.tag).filter(Boolean));
   let activeTag='';
+  let order='published';
+  function sortFeed(value){
+    if(!sorting)return;
+    const next=value==='updated'?'updated':'published';
+    if(next===order)return;
+    order=next;
+    // Stable ties retain the original publication order, including the slug tie-break.
+    const sorted=order==='updated'
+      ? [...entries].sort((a,b)=>b.dataset.activity.localeCompare(a.dataset.activity))
+      : entries;
+    emptyFeed.before(...sorted);
+    for(const button of sortButtons)button.setAttribute('aria-pressed',String(button.dataset.sort===order));
+  }
   function syncUrl(){
     const url=new URL(location.href);
     if(select.value)url.searchParams.set('category',select.value);else url.searchParams.delete('category');
     if(activeTag)url.searchParams.set('tag',activeTag);else url.searchParams.delete('tag');
+    if(order==='updated')url.searchParams.set('sort',order);else url.searchParams.delete('sort');
     try{history.replaceState(null,'',url)}catch{}
   }
   function filter(){
@@ -67,11 +83,17 @@ if(select){
   }
   function loadFilter(){
     const params=new URL(location.href).searchParams;
+    sortFeed(params.get('sort'));
     const cat=params.get('category');
     const tag=params.get('tag')||'';
     select.value=[...select.options].some(o=>o.value===cat)?cat:'';
     activeTag=validTags.has(tag)?tag:'';
     filter();
+  }
+  if(sorting){
+    $('#latest').classList.add('visually-hidden');
+    sorting.hidden=false;
+    for(const button of sortButtons)button.onclick=()=>{sortFeed(button.dataset.sort);syncUrl()};
   }
   select.onchange=()=>{filter();syncUrl()};
   if(tagBar){

@@ -104,6 +104,14 @@ svg { display: block; width: 20px; height: 20px; }
   border-block: 1px solid var(--line);
 }
 .toolbar h2 { margin: 0; font-size: 1rem; font-weight: 700; }
+.visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.sort-options:not([hidden]) { display:flex; align-self:stretch; gap:clamp(.8rem,3vw,1.5rem); }
+.sort-options button {
+  padding:0; border:0; border-bottom:2px solid transparent; background:none;
+  font-size:clamp(.88rem,3.8vw,1rem); color:var(--muted); white-space:nowrap;
+}
+.sort-options button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); font-weight:700; }
+.sort-options button:hover { color:var(--accent); }
 .category { position: relative; }
 .category select {
   appearance: none;
@@ -187,6 +195,8 @@ svg { display: block; width: 20px; height: 20px; }
 
 .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .8rem; color: var(--muted); font-size: .83rem; line-height: 1.55; }
 .meta > * + *::before { content: ""; display: inline-block; width: 3px; height: 3px; margin-inline-end: .8rem; vertical-align: middle; background: currentColor; border-radius: 50%; }
+.meta > * { white-space:nowrap; }
+.meta .updated { color:color-mix(in srgb,var(--muted) 88%,var(--paper)); }
 .meta time, .row time { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .topic { color: var(--accent); font-weight: 650; }
 a.topic:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -425,6 +435,13 @@ input[type="search"] { flex: 1; min-width: 0; padding: .5rem .25rem; border: 0; 
 }
 @media (max-width: 40rem) {
   .wrap { width: calc(100% - 2rem); }
+  .toolbar { gap:.5rem; flex-wrap:wrap; }
+  .sort-options button { min-height:2.75rem; }
+  .meta { column-gap:.5rem; }
+  .meta > * + *::before { margin-inline-end:.5rem; }
+  .entry .updated + span { display:none; }
+  .article-header .meta:has(.updated) { display:grid; grid-template-columns:max-content auto; }
+  .article-header .meta:has(.updated) > :nth-child(odd)::before { display:none; }
   .bar { min-height: 58px; gap: .65rem; }
   .bar nav { gap: .65rem; }
   .bar nav a { font-size: .86rem; }
