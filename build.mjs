@@ -8,6 +8,11 @@ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const site=JSON.parse(read('site.json'));
 const mediaBase=site.mediaBase||'../assets/images/';
 if(!mediaBase.endsWith('/')||!(mediaBase==='../assets/images/'||/^https:\/\//.test(mediaBase)))throw Error('Invalid mediaBase');
+function validDate(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const date=new Date(value);
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
 const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
   if(!/^[\w-]+\.html$/.test(file))throw Error('Use an ASCII slug for '+file);
   const raw=read('posts/'+file);
@@ -17,7 +22,10 @@ const articles=readdirSync('posts').filter(f=>f.endsWith('.html')).map(file=>{
   if(a.draft!==undefined&&typeof a.draft!=='boolean')throw Error('Invalid draft flag in '+file);
   if(a.draft&&!drafts)return null;
   for(const key of ['date','title','description','category'])if(!a[key])throw Error('Missing '+key+' in '+file);
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(a.date)||new Date(a.date).toISOString().slice(0,10)!==a.date)throw Error('Invalid date in '+file);
+  if(!validDate(a.date))throw Error('Invalid date in '+file);
+  if(a.updated!==undefined&&(!validDate(a.updated)||a.updated<a.date)){
+    throw Error(file+': updated must be a valid YYYY-MM-DD on or after date');
+  }
   if(a.image&&(!/^[\w.-]+$/.test(a.image)||!existsSync('assets/'+a.image)))throw Error('Missing image '+a.image);
   if(a.tags!==undefined&&!Array.isArray(a.tags))throw Error('Invalid tags in '+file);
   a.tags=[...new Set((a.tags||[]).map(t=>String(t).trim()).filter(Boolean))];
@@ -35,11 +43,17 @@ const save=(file,s)=>writeFileSync(output+'/'+file,s);
 const paths={search:'<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>',moon:'<path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l-1-1"/>',close:'<path d="m5 5 14 14M19 5 5 19"/>',down:'<path d="m6 9 6 6 6-6"/>'};
 const icon=k=>`<svg aria-hidden="true" class="${k}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[k]}</svg>`;
 const date=a=>`<time datetime="${a.date}">${a.date}</time>`;
+function dates(a,detail){
+  const published=detail?`<span>发布于 ${date(a)}</span>`:date(a);
+  if(!a.updated||a.updated===a.date)return published;
+  const short=!detail&&a.date.slice(0,4)===a.updated.slice(0,4);
+  return published+`<span class="updated">更新于 <time datetime="${a.updated}">${short?a.updated.slice(5):a.updated}</time></span>`;
+}
 const meta=(a, categoryLink=false)=>`<div class="meta">
   ${categoryLink
     ? `<a class="topic" href="../index.html?category=${encodeURIComponent(a.category)}">${esc(a.category)}</a>`
     : `<span class="topic">${esc(a.category)}</span>`}
-  ${date(a)}<span>${a.minutes} 分钟阅读</span>
+  ${dates(a,categoryLink)}<span>${a.minutes} 分钟阅读</span>
 </div>`;
 const tagList=(tags,base='./')=>tags.length?`<div class="tags" aria-label="文章标签">${tags.map(t=>`<a class="tag" data-tag="${esc(t)}" href="${base}index.html?tag=${encodeURIComponent(t)}">#${esc(t)}</a>`).join('')}</div>`:'';
 const page=(active,title,body,desc=site.subtitle,base='./')=>`<!doctype html>
@@ -68,6 +82,10 @@ save('index.html',page('index',site.title,`<section class="wrap home-intro">
 <section class="wrap feed" aria-labelledby="latest">
   <div class="toolbar">
     <h2 id="latest">最新文章</h2>
+    <div class="sort-options" role="group" aria-label="文章排序" hidden>
+      <button type="button" data-sort="published" aria-pressed="true">最新发布</button>
+      <button type="button" data-sort="updated" aria-pressed="false">最近更新</button>
+    </div>
     <label class="category"><select id="category" aria-label="筛选文章分类">
       <option value="">全部分类</option>
       ${cats.map(c=>`<option>${esc(c)}</option>`).join('')}
@@ -77,7 +95,7 @@ save('index.html',page('index',site.title,`<section class="wrap home-intro">
     <button type="button" class="tag" data-tag="" aria-pressed="true">全部标签</button>
     ${tagCounts.map(([t,n])=>`<button type="button" class="tag" data-tag="${esc(t)}" aria-pressed="false">#${esc(t)}<span>${n}</span></button>`).join('')}
   </div>`:''}
-  ${articles.map(a=>`<article class="entry" data-category="${esc(a.category)}" data-tags="${esc(JSON.stringify(a.tags))}">
+  ${articles.map(a=>`<article class="entry" data-activity="${a.updated||a.date}" data-category="${esc(a.category)}" data-tags="${esc(JSON.stringify(a.tags))}">
     <a class="entry-link" href="posts/${a.file}">
       ${meta(a)}
       <h3>${esc(a.title)}</h3>

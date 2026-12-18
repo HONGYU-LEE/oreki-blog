@@ -106,3 +106,31 @@ test('asset versions change only when their contents change',t=>{
   assert.notEqual(before[0],after[0]);
   assert.deepEqual(before.slice(1),after.slice(1));
 });
+
+test('display revision dates separately, keeping the feed and archive in publication order',t=>{
+  const {put,get,run}=fixture(t);
+  put('posts/b.html',source(body,{date:'2026-12-15',updated:'2026-12-19'}));
+  put('posts/c.html',source(body,{date:'2025-12-31',updated:'2026-12-20'}));
+  put('posts/d.html',source(body,{date:'2026-12-01',updated:'2026-12-01'}));
+  run(['build.mjs']);
+  run(['check.mjs']);
+  const home=get('dist/index.html'), archive=get('dist/archive.html');
+  assert.deepEqual([...home.matchAll(/class="entry" data-activity="([^"]+)"/g)].map(m=>m[1]),
+    ['2026-12-18','2026-12-19','2026-12-01','2026-12-20']);
+  assert.match(home,/更新于 <time datetime="2026-12-19">12-19<\/time>/);
+  assert.match(home,/更新于 <time datetime="2026-12-20">2026-12-20<\/time>/);
+  assert.match(get('dist/posts/b.html'),/发布于 .*2026-12-15.*更新于 .*2026-12-19/);
+  for(const name of ['a','d'])assert(!get('dist/posts/'+name+'.html').includes('更新于'));
+  assert(!archive.includes('更新于')&&!archive.includes('2026-12-20'));
+  assert.match(archive,/2026 年[\s\S]*posts\/a.html[\s\S]*posts\/b.html[\s\S]*2025 年[\s\S]*posts\/c.html/);
+});
+
+test('reject illegal revision dates and revisions before publication',t=>{
+  const {put,run}=fixture(t);
+  for(const updated of ['2026-12-17','2027-02-29','2026-13-01','2027-1-1','',null,20261219]){
+    put('posts/a.html',source(body,{updated}));
+    run(['build.mjs'],/a.html: updated/);
+  }
+  put('posts/a.html',source(body,{updated:'2028-02-29'}));
+  run(['build.mjs']);
+});

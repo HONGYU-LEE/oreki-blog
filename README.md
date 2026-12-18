@@ -6,7 +6,11 @@
 
 用 GitHub Codespaces 打开仓库后，查看端口 4321 的预览。配置会尝试自动执行 `npm start`。若未启动，可在项目根目录手动执行相同命令。使用 Node.js 22 或更新版本，无需安装依赖。修改文件后刷新页面即可。
 
-执行 `npm run check` 构建并检查公开站点，结果写入 `dist/`。构建会替换整个输出目录，文章请保存在项目根目录执行 `npm run new -- my-topic`，从 [模板](templates/post.html) 生成 `posts/my-topic.html`。默认草稿，使用上海日期，不覆盖同名文件。替换所有双花括号占位符，保留需要的媒体路径变量。详见 [写作规范](WRITING.md)。
+执行 `npm run check` 构建并检查公开站点，结果写入 `dist/`。构建会替换整个输出目录，文章源文件保存在 `posts/` 下。
+
+## 新增文章
+
+在项目根目录执行 `npm run new -- my-topic`，从 [模板](templates/post.html) 生成 `posts/my-topic.html`。默认草稿，使用上海日期，不覆盖同名文件。替换所有双花括号占位符，保留需要的媒体路径变量。详见 [写作规范](WRITING.md)。
 
 - `npm run preview` 在本机 4321 端口预览草稿和正式文章，输出到 `dist-preview/`。不要同时启动 `npm start`。
 - `npm run check:drafts` 对含草稿的预览执行完整检查。`npm run check` 只构建和校验正式文章。`npm test` 在临时目录运行回归测试。
@@ -22,6 +26,8 @@
 <h2>示例</h2>
 <img src="{{media}}example.webp" loading="lazy" alt="队列长度随时间变化的示意图">
 ```
+
+首次发布时核实 `date`。日后实质扩写或纠正结论时，另填 `updated`，详见 [日期规则](WRITING.md#发布日期和更新时间)。首页可切换[最近更新](https://hongyu-lee.github.io/oreki-blog/?sort=updated)，归档按首次发布日期排列。
 
 将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。标题点明问题，摘要用 35–60 个字符补充具体机制、取舍或实验结论，详见 [写作规范第 2 节](WRITING.md)。`tags` 为包含 2–3 个标签的字符串数组，用于首页标签筛选、文章页标签展示、关于页汇总和全文搜索。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
 
