@@ -1,50 +1,28 @@
 <!--
-{"title":"[技术对象] 的 [核心机制或问题]","date":"2026-12-17","category":"Agent Infra","tags":["Runtime","Sandbox","Anthropic"],"description":"用一句话补充标题之外的机制、取舍或实验结果，保留关键条件与比较基准（35–60 个字符）。","draft":true}
+{"title":"{{技术对象与核心问题}}","date":"{{date}}","category":"Agent Infra","tags":["{{技术模块}}","{{来源}}"],"description":"{{补充机制、选型条件或实验结论}}","draft":true}
 -->
-<!-- 标题与摘要示例见 WRITING.md 第 2 节。读者只看首页就应能回忆问题与结论。正文面向中高级工程师，跳过基础科普与手册琐事。 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：用 1 句点透原文的原始业务背景、宏观痛点与产品定位（谁在什么场景下、被什么痛点推动做了这件事）。</p>
+  <p><strong>背景</strong>：{{谁在什么约束下遇到了什么问题，原方案为何不够用}}</p>
 </blockquote>
-<p>用 1–2 句具体工程矛盾切入正文，不与上方背景块重复。</p>
+<p>{{用一个具体任务引出矛盾}}</p>
 
-<h2>核心架构怎么拆解？</h2>
-<p>按信息类型挑 2–3 种正文容器（如表格、双卡片、5–10 行最小代码/配置块）讲清核心机制，各模块不重复复述同一信息：</p>
-<figure class="diagram-box">
-<svg class="diagram" viewBox="0 0 680 220" role="img" aria-label="核心架构或流程示意图">
-  <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-  </defs>
-  <!-- 配色仅使用 var(--ink / --muted / --line / --wash / --surface / --accent)；跨系统对比时单图只画单一具体系统 -->
-</svg>
-<figcaption>一句话说明这张图表达的核心关系或结论。</figcaption>
-</figure>
+<!-- 可选概念卡放在这里。沿用 glossary.json 的词条，写法见 WRITING.md 第 1 节。 -->
+<h2>{{解决这个问题需要做什么选择？}}</h2>
+<p>{{把证据和取舍写在一起，按需配图或表格}}</p>
 
-<h2>工程边界与局限</h2>
+<h2>{{哪个条件变化后，结论会变？}}</h2>
+<p>{{用对照实验、生产实践或反例说明}}</p>
 <div class="callout">
-  <p class="callout-title">工程边界与局限</p>
-  <p>说明原文自身的适用前提、数据口径与局限（区分实测与官方估算，点明何时适用、何时不适用）。</p>
+  <p class="callout-title">{{具体适用条件}}</p>
+  <p>{{指出读者不能直接外推的结论及原因}}</p>
 </div>
-<blockquote class="notes">
-  <p><strong>延伸视角</strong></p>
-  <ul>
-    <li><strong>社区实战 / 反方启发</strong>：简述经核实的一线复盘并附出处链接（如 <a href="https://example.com">原讨论标题</a>），无高信噪比来源可删去本条或整块。</li>
-    <li><strong>站内对照</strong>：按需互链站内文章（如 <a href="./agent-runtime.html">相关文章</a>），点出场景差异。</li>
-  </ul>
-</blockquote>
-<!-- 单篇原文沿用行内格式。引用多篇时，删除此行及其下方的单篇段落，使用下方列表。 -->
-<p>原文链接（YYYY-MM）· <a href="https://example.com">Original Article Title</a></p>
-
-<!-- 多篇原文按发布时间升序排列。若来自同一机构，去掉每条的「机构名 · 」。发布前只保留选用的格式。
+<!-- 可选的站内延伸与外部讨论放在原文链接之前。多来源时用下列结构替换末段，按月升序排列。
 <div class="sources">
   <p><strong>原文链接</strong></p>
   <ul>
-    <li>机构 A · <a href="https://example.com/first">First Article Title</a><span>（YYYY-MM）</span></li>
-    <li>机构 B · <a href="https://example.com/second">Second Article Title</a><span>（YYYY-MM）</span></li>
+    <li>机构 A · <a href="{{URL_A}}">{{原文标题 A}}</a><span>（YYYY-MM）</span></li>
+    <li>机构 B · <a href="{{URL_B}}">{{原文标题 B}}</a><span>（YYYY-MM）</span></li>
   </ul>
 </div>
 -->
+<p>原文链接（YYYY-MM）· <a href="{{URL}}">{{原文标题}}</a></p>
