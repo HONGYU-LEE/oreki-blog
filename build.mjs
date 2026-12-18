@@ -1,4 +1,5 @@
 import {readFileSync,writeFileSync,readdirSync,rmSync,cpSync,mkdirSync,existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {renderConcepts} from './concepts.mjs';
 const drafts=process.argv.includes('--drafts');
 const output=drafts?'dist-preview':'dist';
@@ -45,8 +46,8 @@ const page=(active,title,body,desc=site.subtitle,base='./')=>`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} · ${esc(site.name)}</title><meta name="description" content="${esc(desc)}">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('notes-theme')||'light'}catch{}</script>
-<link rel="icon" href="${base}assets/mark.svg"><link rel="stylesheet" href="${base}assets/main.css">
-<script defer src="${base}assets/index.js"></script><script defer src="${base}assets/site.js"></script></head>
+<link rel="icon" href="${base}assets/mark.svg"><link rel="stylesheet" href="${base}assets/main.css?v=${versions.css}">
+<script defer src="${base}assets/index.js?v=${versions.index}"></script><script defer src="${base}assets/site.js?v=${versions.site}"></script></head>
 <body data-base="${base}"><header class="site-header"><div class="wrap bar"><a class="brand" href="${base}index.html"><span class="brand-mark" aria-hidden="true">&gt;_</span>${esc(site.name)}</a>
 <nav>${[['index','首页'],['archive','归档'],['about','关于']].map(([key,label])=>`<a href="${base}${key}.html" ${active===key?'aria-current="page"':''}>${label}</a>`).join('')}</nav>
 <div class="actions"><button id="search" aria-label="搜索文章" title="搜索文章 (/)">${icon('search')}</button><button id="theme" aria-label="切换深浅主题">${icon('moon')}${icon('sun')}</button></div></div></header>
@@ -54,6 +55,9 @@ const page=(active,title,body,desc=site.subtitle,base='./')=>`<!doctype html>
 <dialog aria-label="搜索文章"><div class="searchbar">${icon('search')}<input type="search" placeholder="搜索标题、分类、标签或正文" aria-label="搜索标题、分类、标签或正文" autofocus><button id="close" aria-label="关闭搜索">${icon('close')}</button></div><div id="results" aria-live="polite"></div></dialog>
 </body></html>`;
 save('assets/index.js','window.notes='+JSON.stringify(articles.map(({title,category,tags,text,description,file})=>({title,category,tags,text,description,file})))+';');
+// Let returning readers fetch new styles, behavior and search data independently.
+const version=file=>createHash('sha256').update(readFileSync(output+'/assets/'+file)).digest('hex').slice(0,12);
+const versions={css:version('main.css'),site:version('site.js'),index:version('index.js')};
 const cats=[...new Set(articles.map(a=>a.category))];
 const tagCounts=[...articles.reduce((m,a)=>{for(const t of a.tags)m.set(t,(m.get(t)||0)+1);return m;},new Map())]
   .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'zh-CN'));

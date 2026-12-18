@@ -92,3 +92,17 @@ for(const [name,html,fields,reason] of [
     run(['check.mjs'],reason);
   });
 }
+
+test('asset versions change only when their contents change',t=>{
+  const {put,get,run}=fixture(t);
+  const versions=()=>[...get('dist/posts/a.html').matchAll(/assets\/(?:main\.css|index\.js|site\.js)\?v=([a-f0-9]+)/g)].map(m=>m[1]);
+  run(['build.mjs']);
+  const before=versions();
+  assert.equal(before.length,3);
+  put('assets/main.css',get('assets/main.css')+'\n/* updated */');
+  run(['build.mjs']);
+  run(['check.mjs']);
+  const after=versions();
+  assert.notEqual(before[0],after[0]);
+  assert.deepEqual(before.slice(1),after.slice(1));
+});
