@@ -1,9 +1,10 @@
 import {existsSync,readFileSync,readdirSync} from 'node:fs';
-import {dirname,resolve} from 'node:path';
+import {dirname,resolve,sep} from 'node:path';
 import {Script} from 'node:vm';
 import assert from 'node:assert/strict';
 
-const root=resolve('dist');
+const drafts=process.argv.includes('--drafts');
+const root=resolve(drafts?'dist-preview':'dist');
 const bannedWords=['原语','事件收件箱','延迟工具调用','保底配额','硬杀上限','高密超售','常驻感','非破坏压缩','长时 Agent','沙箱'];
 const bannedTags=new Set(['容错','异步架构','高可用','性能优化','Benchmark']);
 
@@ -33,18 +34,50 @@ function checkSources(body,file){
     fail('omit a shared publisher or label every item for multiple publishers'));
 }
 
+// Collect static targets before checking links, including links to later files.
+// The browser builds TOC links separately. Authored links need stable IDs.
+const idsByFile=new Map(), links=[];
 for(const f of readdirSync(root,{recursive:true})){
   if(!/\.(js|html)$/.test(f))continue;
   const file=resolve(root,f),data=readFileSync(file,'utf8');
-  if(f.endsWith('.js')){new Script(data); continue}
-  assert(!data.includes('{{media}}'),f);
-  for(const [,code] of data.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)){
-    if(code.trim())new Script(code);
+  if(f.endsWith('.js')){new Script(data,{filename:f});continue}
+  const html=data.replace(/<!--[\s\S]*?-->/g,'').replace(/<(script|style)\b([^>]*)>([\s\S]*?)<\/\1>/gi,
+    (_,tag,attrs,code)=>{
+      if(tag.toLowerCase()==='script'&&code.trim())new Script(code,{filename:f});
+      return '<'+tag+attrs+'>';
+    });
+  assert(!/\{\{[^{}]+\}\}/.test(html),f+': unresolved template field');
+  const ids=new Set();
+  idsByFile.set(file,ids);
+  for(const [tag] of html.matchAll(/<[a-z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)){
+    for(const [,key,double,single,bare] of tag.matchAll(/\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)){
+      const value=double??single??bare;
+      if(key.toLowerCase()==='id'){
+        assert(value&&!ids.has(value),f+': empty or duplicate ID '+value);
+        ids.add(value);
+      }
+      if(/^(href|src)$/i.test(key))links.push({file,f,url:value.trim()});
+    }
   }
-  for(const [,url] of data.matchAll(/(?:href|src)="([^"]+)"/g)){
-    if(/^(?:[a-z]+:|#|\/\/)/i.test(url))continue;
-    const target=resolve(dirname(file),decodeURIComponent(url.split(/[?#]/)[0]));
-    assert(existsSync(target),f+' → '+url);
+  const cards=html.match(/class="concept-card"/g)?.length||0;
+  const count=html.match(/class="concept-count">(\d+) 个<\/span>/)?.[1];
+  if(cards||count)assert(cards>0&&cards===Number(count),f+': wrong concept count');
+}
+for(const {file,f,url} of links){
+  const info=f+' → '+url;
+  assert(url&&url!=='#',info+' empty link');
+  if(/^(?:https?:)?\/\//i.test(url)){
+    const host=new URL(url,'https://localhost').hostname;
+    assert(!/(^|\.)example\.(com|org|net)$/i.test(host),info+' placeholder URL');
+    continue;
+  }
+  if(/^[a-z][a-z0-9+.-]*:/i.test(url))continue;
+  const [path,fragment]=url.split(/#(.*)/s);
+  const name=decodeURIComponent(path.split('?')[0]);
+  const target=name?resolve(dirname(file),name):file;
+  assert(target.startsWith(root+sep)&&existsSync(target),info+' missing local file');
+  if(fragment&&target.endsWith('.html')){
+    assert(idsByFile.get(target)?.has(decodeURIComponent(fragment)),info+' missing anchor');
   }
 }
 
@@ -53,12 +86,18 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   const metaMatch=raw.match(/^\s*<!--\s*([\s\S]+?)\s*-->/);
   assert(metaMatch,'Missing metadata in '+file);
   const meta=JSON.parse(metaMatch[1]);
-  if(meta.draft)continue;
+  if(meta.draft&&!drafts){
+    assert(!existsSync(resolve(root,'posts',file)),file+': draft found in public build');
+    continue;
+  }
+  const built=readFileSync(resolve(root,'posts',file),'utf8');
 
   const descLen=[...(meta.description||'')].length;
   assert(descLen>=35&&descLen<=60,`${file}: description length ${descLen} outside 35-60 chars`);
 
-  const tags=meta.tags||[];
+  assert(Array.isArray(meta.tags)&&meta.tags.every(t=>typeof t==='string'&&t.trim()),file+': expected non-empty tags');
+  const tags=meta.tags.map(t=>t.trim());
+  assert(new Set(tags).size===tags.length,file+': duplicate tags');
   assert(tags.length>=2&&tags.length<=3,`${file}: expected 2-3 tags, got ${tags.length}`);
   for(const tag of tags){
     assert(!bannedTags.has(tag),`${file}: disallowed tag "${tag}"`);
@@ -66,10 +105,10 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   }
 
   for(const word of bannedWords){
-    assert(!raw.includes(word),`${file}: avoid awkward/inconsistent term "${word}"`);
+    assert(!built.includes(word),`${file}: avoid awkward/inconsistent term "${word}"`);
   }
 
-  const body=raw.slice(metaMatch[0].length);
+  const body=raw.slice(metaMatch[0].length).replace(/<!--[\s\S]*?-->/g,'');
   assert(/<blockquote class="context">/.test(body),`${file}: missing <blockquote class="context">`);
   assert(/<div class="callout">/.test(body),`${file}: missing <div class="callout">`);
   checkSources(body,file);
@@ -82,7 +121,6 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
     assert(!/[\u4e00-\u9fff]{4,}/.test(code),`${file}: keep Chinese copy in .demo-panel HTML rather than <script>`);
   }
 
-  const built=readFileSync(resolve(root,'posts',file),'utf8');
   const mins=Number(built.match(/<span>(\d+) 分钟阅读<\/span>/)?.[1]||0);
   assert(mins>=1,`${file}: invalid reading time`);
 }

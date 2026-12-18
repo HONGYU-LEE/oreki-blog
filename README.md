@@ -6,11 +6,13 @@
 
 用 GitHub Codespaces 打开仓库后，查看端口 4321 的预览。配置会尝试自动执行 `npm start`。若未启动，可在项目根目录手动执行相同命令。使用 Node.js 22 或更新版本，无需安装依赖。修改文件后刷新页面即可。
 
-执行 `node build.mjs` 生成 `dist/`。构建会替换整个输出目录，文章请保存在 `posts/` 下。
+执行 `npm run check` 构建并检查公开站点，结果写入 `dist/`。构建会替换整个输出目录，文章请保存在项目根目录执行 `npm run new -- my-topic`，从 [模板](templates/post.html) 生成 `posts/my-topic.html`。默认草稿，使用上海日期，不覆盖同名文件。替换所有双花括号占位符，保留需要的媒体路径变量。详见 [写作规范](WRITING.md)。
 
-## 新增文章
+- `npm run preview` 在本机 4321 端口预览草稿和正式文章，输出到 `dist-preview/`。不要同时启动 `npm start`。
+- `npm run check:drafts` 对含草稿的预览执行完整检查。`npm run check` 只构建和校验正式文章。`npm test` 在临时目录运行回归测试。
+- 草稿标志只控制站点生成。公开仓库中的源文件和 assets 仍可公开访问，未公开的材料请保留在本地。
 
-在 `posts/` 新建英文或数字文件名，例如 `example.html`（也可以直接复制 `templates/post.html`，写作风格与用词约定见 `WRITING.md`）。以 JSON 注释开头，后面直接写正文。
+元数据使用 JSON 注释，例如
 
 ```html
 <!--
@@ -29,9 +31,6 @@
 
 普通文章配图放在 `assets/images/`，引用时使用 `{{media}}example.webp`。迁移到对象存储时，先按相同相对路径上传图片，再把 `site.json` 中的 `mediaBase` 改为以斜杠结尾的 HTTPS 前缀，验证完再移出本地副本。单张图片也可以直接引用 HTTPS 地址。请勿提交密钥、临时签名或源照片。构建会复制整个 assets 目录，草稿资源也会被复制。私有资源需由独立的鉴权服务保护。
 
-## GitHub Pages（可选，默认关闭）
+## GitHub Pages
 
-源码仓库保持 Private。私有仓库发布 Pages 需要支持该能力的方案。个人仓库的 Pages 站点通常公开可读，私有预览请使用受限的开发端口。
-
-仅在确认要公开网站后，进入 Settings → Pages，选择 GitHub Actions，然后在 Settings → Secrets and variables → Actions → Variables 创建仓库变量 `ENABLE_PAGES`，值设为 `true`。在 Actions 手动执行 Deploy blog to GitHub Pages 或推送 main 分支。只有 dist 目录会部署。删除变量会阻止后续发布，已发布的网站仍需单独下线。
-
+[访问博客](https://hongyu-lee.github.io/oreki-blog/)。Pages 使用 GitHub Actions，仓库变量 `ENABLE_PAGES` 为 `true` 时，推送 main 或手动触发工作流会构建、校验并部署 `dist/`。校验失败时停止上传。删除变量会阻止后续部署，已经发布的网站仍需单独下线。

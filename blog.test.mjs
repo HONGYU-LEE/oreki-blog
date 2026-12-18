@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+const meta={title:'测试文章',date:'2026-12-18',category:'工程实践',tags:['Google','Monorepo'],
+  description:'测试文章用于检查跨页链接、术语复用和草稿隔离，所有测试只写入临时目录，避免影响站点。'};
+const card='<!-- concepts [{"term":"Piper","target":"piper","label":"跨项目提交"}] -->\n';
+const body=`<blockquote class="context"><p>背景</p></blockquote>
+${card}<p id="piper" class="concept-target">原文</p>
+<div class="callout">边界</div>
+<p>原文链接（2026-01）· <a href="https://research.google/">Google</a></p>`;
+const source=(html=body,fields={})=>'<!--'+JSON.stringify({...meta,...fields})+'-->\n'+html;
+function fixture(t){
+  const cwd=mkdtempSync(join(tmpdir(),'oreki-blog-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  for(const file of ['assets','templates','site.json','build.mjs','check.mjs','concepts.mjs','glossary.json','check-concepts-only.mjs','new-post.mjs']){
+    cpSync(file,join(cwd,file),{recursive:true});
+  }
+  mkdirSync(join(cwd,'posts'));
+  const put=(file,data)=>writeFileSync(join(cwd,file),data);
+  const get=file=>readFileSync(join(cwd,file),'utf8');
+  function run(args,error){
+    const result=spawnSync(process.execPath,args,{cwd,encoding:'utf8'});
+    if(error){
+      assert.notEqual(result.status,0);
+      assert.match(result.stderr,error);
+    }else assert.equal(result.status,0,result.stderr);
+  }
+  put('posts/a.html',source());
+  return {cwd,put,get,run};
+}
+
+test('only cards and anchors can be added in a scoped edit',t=>{
+  const {put,run}=fixture(t);
+  put('before.html',source(body.replace(card,'').replace(' id="piper" class="concept-target"','')));
+  const cmd=['check-concepts-only.mjs','before.html','posts/a.html'];
+  run(cmd);
+  put('posts/a.html',source(body.replace('背景','')));
+  run(cmd,/changes outside/);
+});
+
+test('drafts stay out of public pages and search, and preview validates them',t=>{
+  const {cwd,put,get,run}=fixture(t);
+  run(['new-post.mjs','draft-1']);
+  assert.match(get('posts/draft-1.html'),/"date":"\d{4}-\d{2}-\d{2}"/);
+  run(['new-post.mjs','draft-1'],/EEXIST/);
+  run(['build.mjs','--drafts']);
+  run(['check.mjs','--drafts'],/unresolved template/);
+  put('posts/draft-1.html',source(body.replace('class="context"',''),{draft:true,title:'draft-sentinel'}));
+  run(['build.mjs','--drafts']);
+  run(['check.mjs','--drafts'],/missing <blockquote/);
+  put('posts/draft-1.html',source(body,{draft:true,title:'draft-sentinel'}));
+  run(['build.mjs','--drafts']);
+  run(['check.mjs','--drafts']);
+  run(['build.mjs']);
+  run(['check.mjs']);
+  assert(!existsSync(join(cwd,'dist/posts/draft-1.html')));
+  for(const file of ['index.html','archive.html','assets/index.js']){
+    assert(!get('dist/'+file).includes('draft-sentinel'));
+    assert(get('dist-preview/'+file).includes('draft-sentinel'));
+  }
+});
+
+test('cross-page IDs, comment stripping and generated counts',t=>{
+  const {put,get,run}=fixture(t);
+  put('posts/b.html',source('<a href="./a.html?source=test#piper">Piper</a><!-- <i id="piper">omit-me</i> -->'+body));
+  run(['build.mjs']);
+  run(['check.mjs']);
+  assert(!get('dist/assets/index.js').includes('omit-me'));
+  const path='dist/posts/a.html';
+  put(path,get(path).replace('1 个</span>','7 个</span>'));
+  run(['check.mjs'],/wrong concept count/);
+});
+
+for(const [name,html,fields,reason] of [
+  ['bad card target',body.replace('"target":"piper"','"target":"bad"'),{},/missing anchor/],
+  ['bad cross-page anchor','<a href="./a.html#bad">link</a>'+body,{},/missing anchor/],
+  ['duplicate ID',"<i id='piper'></i>"+body,{},/duplicate ID/],
+  ['duplicate tag',body,{tags:['Google',' Google ','Monorepo']},/duplicate tags/],
+  ['empty tag',body,{tags:['Google',' ']},/non-empty tags/],
+  ['source placeholder',body.replace('research.google','example.com'),{},/placeholder URL/],
+  ['invalid month',body.replace('2026-01','2026-13'),{},/原文链接/],
+  ['missing article','<a href="./absent.html">link</a>'+body,{},/missing local file/]
+]){
+  test('reject '+name,t=>{
+    const {put,run}=fixture(t);
+    put('posts/b.html',source(html,fields));
+    run(['build.mjs']);
+    run(['check.mjs'],reason);
+  });
+}

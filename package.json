@@ -1,6 +1,16 @@
 {
   "name": "oreki-blog",
   "private": true,
-  "scripts": {"build": "node build.mjs", "start": "node serve.mjs"},
-  "engines": {"node": ">=22"}
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node serve.mjs",
+    "new": "node new-post.mjs",
+    "preview": "node serve.mjs --drafts",
+    "check": "node build.mjs && node check.mjs",
+    "check:drafts": "node build.mjs --drafts && node check.mjs --drafts",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
 }
