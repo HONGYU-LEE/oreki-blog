@@ -1,0 +1,114 @@
+<!--
+{"title":"Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机","date":"2026-12-18","category":"Agent Infra","tags":["Sandbox","Runtime","Firecracker"],"description":"从工具编排到仓库修复，先看代码需要哪些系统接口，再判断能否共享内核、哪些状态要跨轮次保留。"}
+-->
+<blockquote class="context"><p><strong>背景</strong>：同一个 Agent 平台，既可能执行几行临时生成的 JavaScript，也可能接手一个代码仓库，甚至操作一台 Android 设备。</p></blockquote>
+
+<p>为几行脚本启动一台虚拟机，启动时间可能比执行时间还长。只给 Agent 一个脚本引擎，仓库里的编译器又跑不起来。<strong>满足任务需要的最小执行环境是什么？</strong></p>
+
+<!-- concepts [
+  {"term": "V8 Isolate", "target": "sb-isolate", "label": "工具编排"},
+  {"term": "进程级隔离", "target": "sb-process", "label": "本地编程"},
+  {"term": "Linux 容器", "target": "sb-container", "label": "云端构建"},
+  {"term": "gVisor", "target": "sb-gvisor", "label": "在线执行代码"},
+  {"term": "微型虚拟机 · microVM", "target": "sb-microvm", "label": "多租户执行"},
+  {"term": "完整虚拟机 · VM", "target": "sb-fullvm", "label": "桌面与移动端"}
+] -->
+
+<p>这六种机制可以叠加。一个容器可以独占一台虚拟机，也可以和其他容器共享同一台虚拟机。要判断哪种组合合适，先看代码执行时会用到什么。</p>
+
+<h2>任务需要哪些系统能力？</h2>
+<p class="concept-target" id="sb-isolate"><strong>编排工具调用。</strong>以<a href="./agent-tool-use.html">查询差旅超支</a>为例，Agent 只需拉取明细、按人求和、对照限额。在 Cloudflare 上，父 Worker 可以把这段逻辑交给 Dynamic Worker，几毫秒就能启动一个 V8 Isolate。父 Worker 可以关闭子 Worker 的直接出网权限，只提供查询明细和预算的 RPC 接口，把业务凭证留在自己一侧。</p>
+<p class="concept-target" id="sb-process"><strong>修改本地仓库。</strong>修复编译错误得读写项目文件、启动编译器和测试进程。本机已有整套工具链，Claude Code 开启 Sandbox 后，用 Linux 的 bubblewrap 或 macOS 的 Seatbelt 限制 Bash 及其子进程的写入范围，网络访问则交给代理控制。</p>
+<p class="concept-target" id="sb-fullvm"><strong>操作桌面或移动应用。</strong>如果要验证 Android 应用切到后台再恢复时的行为，测试对象已经包括系统本身。此时应优先保证系统版本、设备和图形接口能复现目标行为，完整 VM 多出来的设备支持就有了用处。</p>
+<p>再看修复编译错误的例子。把同一个仓库从开发者的电脑搬到云端，编译器和测试命令都没变，执行机器上却多了其他租户的代码。</p>
+
+<h2>同样跑 Linux，租户能否共享内核？</h2>
+<p class="concept-target" id="sb-container"><strong>隔开工作区。</strong>两个团队用不同版本的编译器，平台可以给每次构建分配一个普通 Linux 容器，各用各的工具链和可写层。但两个进程调用 <code>read()</code> 时，请求仍进入同一个内核。如果这个内核崩溃，两边的构建都会中断。</p>
+<p class="concept-target" id="sb-gvisor"><strong>限制对宿主内核的直接访问。</strong>执行来源不可信的代码时，平台可能还希望减少应用能直接调用的宿主内核接口。claude.ai 使用临时的 gVisor 容器，由用户态内核 Sentry 接管系统调用，再按需向宿主发起受限请求。代价是部分接口的兼容性和 I/O 性能需要单独验证。</p>
+<p class="concept-target" id="sb-microvm"><strong>隔开内核故障。</strong>如果要求一个租户的 Linux 内核崩溃时，另一个租户仍能继续构建，就可以给双方各分配一台 microVM。以 Firecracker 为例，<code>read()</code> 命中页缓存时，各自的客户机内核就能处理。只有需要读盘时，请求才会经过下图的虚拟块设备。</p>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 252" role="img" aria-label="两台 Firecracker microVM 各有应用、Linux 客户机内核和对应的 VMM 进程。磁盘读取经 virtio 块设备到达共享的宿主 Linux，KVM 提供硬件虚拟化支持。">
+    <style>
+      @media (max-width: 640px) {
+        #fc-read text { transform-box: fill-box; transform-origin: center; transform: scale(1.75); }
+        #fc-read text.io-label { transform-origin: left center; }
+      }
+    </style>
+    <defs>
+      <marker id="fc-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="var(--accent)" stroke-width="1.7"/></marker>
+    </defs>
+    <g fill="var(--wash)" stroke="var(--line)">
+      <rect x="8" y="4" width="322" height="112" rx="7"/>
+      <rect x="350" y="4" width="322" height="112" rx="7"/>
+      <rect x="8" y="151" width="322" height="40" rx="6" fill="var(--surface)" stroke="var(--accent)"/>
+      <rect x="350" y="151" width="322" height="40" rx="6" fill="var(--surface)" stroke="var(--accent)"/>
+      <rect x="8" y="214" width="664" height="34" rx="6"/>
+    </g>
+    <g fill="var(--surface)" stroke="var(--line)">
+      <rect x="29" y="73" width="280" height="31" rx="4"/>
+      <rect x="371" y="73" width="280" height="31" rx="4"/>
+    </g>
+    <g stroke="var(--accent)" stroke-width="1.5" fill="none" marker-end="url(#fc-down)">
+      <path d="M169 45V70"/><path d="M511 45V70"/>
+      <path d="M169 104V148"/><path d="M511 104V148"/>
+      <path d="M169 191V211"/><path d="M511 191V211"/>
+    </g>
+    <g id="fc-read" text-anchor="middle" fill="var(--ink)" font-size="13">
+      <g font-weight="700"><text x="169" y="30">microVM A · 测试进程</text><text x="511" y="30">microVM B · 测试进程</text></g>
+      <text x="169" y="93">客户机 Linux 内核 A</text><text x="511" y="93">客户机 Linux 内核 B</text>
+      <text x="169" y="176">Firecracker 进程 A</text><text x="511" y="176">Firecracker 进程 B</text>
+      <text x="340" y="236" font-weight="700">宿主 Linux · KVM / 调度 / 存储驱动</text>
+      <g fill="var(--accent)" text-anchor="start">
+        <text class="io-label" x="180" y="60">read()</text><text class="io-label" x="522" y="60">read()</text>
+        <text class="io-label" x="180" y="137">virtio-blk</text><text class="io-label" x="522" y="137">virtio-blk</text>
+      </g>
+    </g>
+  </svg>
+  <figcaption>读盘路径中，两台 microVM 各有自己的内核和 VMM 进程，底层仍共享宿主的物理设备驱动。KVM 提供硬件虚拟化支持。</figcaption>
+</figure>
+
+<p>AWS 为 Lambda 和 Fargate 开发 Firecracker 时，沿用 KVM，自行实现精简的虚拟机监控器（VMM），只模拟块设备、网卡等少量设备。<strong>microVM 精简的是虚拟硬件和启动路径，客户机仍能运行 Linux，无需换成微内核。</strong></p>
+<p>不过，同一次仓库修复可能跑十轮测试。启动一次 microVM 和启动十次，付出的成本相差很大。能否复用同一个环境，取决于两轮测试之间要留下什么。</p>
+
+<h2>环境该保留一次调用，还是整个任务？</h2>
+<p><strong>如果现在清空工作区，下一轮只靠输入参数还能继续吗？</strong></p>
+<p>在线判题时，每次提交都带齐了源码和输入。即使要用容器编译 C++，平台也可以预热一批容器，在调用之间清理状态，复用已经装好的工具链。</p>
+<p>修复仓库时，下一轮测试必须读到上一轮的修改，最好还能复用编译产物。保留工作区就能省去反复恢复文件和全量编译的开销。若整个实例随之常驻，等待模型返回时也会占用内存。</p>
+<p>同样一套 Linux 工具链，判题可以在不同任务间复用，修复仓库却要为同一任务保留独立状态。这个区别足以让平台为容器提供两种调用方式。</p>
+
+<h2 id="dsec-backends">行业实践：DSec 为什么保留四种后端？</h2>
+<p>DeepSeek 的 DSec 在离线 Agent 训练中就把这两种用法分别做成了 FnCall 和容器后端。再加上需要独立内核的任务和依赖完整操作系统的任务，同一套 SDK 下就有了四种选择。</p>
+<table>
+  <thead><tr><th>训练任务</th><th>DSec 的选择与取舍</th></tr></thead>
+  <tbody>
+    <tr><td>判题、算子评测</td><td><strong>FnCall</strong> 复用预建的 CPU 或 GPU 容器。调用方只提交任务，省去逐次创建环境的成本。</td></tr>
+    <tr><td>多轮仓库修复</td><td><strong>容器</strong>保留工作区，并让多个实例共享内核，提高单节点能承载的并发量。</td></tr>
+    <tr><td>安全敏感的 Linux 任务</td><td><strong>Firecracker microVM</strong> 为任务提供独立内核，代价是额外的启动时间和常驻内存。</td></tr>
+    <tr><td>Android 与图形操作</td><td><strong>完整 VM</strong> 提供目标系统和图形设备支持，接受更高的单实例资源开销。</td></tr>
+  </tbody>
+</table>
+<p><strong>FnCall 描述的是调用方式，V8 Isolate 描述的是隔离机制。</strong>DSec 的 FnCall 和普通容器实际都运行在 QEMU 虚拟机里。外层 VM 把容器与物理宿主隔开，同一台 VM 内的容器仍共享客户机内核。</p>
+<div class="callout">
+  <p class="callout-title">选定后端，容量问题才刚开始</p>
+  <p>DSec 的生产采样中，约 90% 的容器和 microVM 平均 CPU 用量不超过申请量的 5%。两类实例的存活时间中位数却分别达到 17.4 分钟和 15.5 分钟。要在同一台机器上保留更多工作区，平台还得解决镜像重复加载和空闲内存回收问题。</p>
+</div>
+<a class="related-post" href="./dsec-sandbox.html"><small>站内延伸阅读 · DeepSeek 工程实践</small><strong>DSec：大规模 Agent Sandbox 的分层加载与资源超卖</strong></a>
+
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><a href="https://fly.io/blog/docker-without-docker/">Fly.io 的生产实践</a>把 OCI 镜像还原成文件系统，再交给 Firecracker 启动。镜像格式和运行时隔离可以独立选择。</li>
+    <li><a href="https://gvisor.dev/docs/architecture_guide/performance/">gVisor 性能指南</a>区分了普通内存访问与经过 Sentry 的系统调用。评估仓库构建任务时，值得单独测一次大量小文件访问。</li>
+  </ul>
+</blockquote>
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>AWS · <a href="https://www.usenix.org/conference/nsdi20/presentation/agache">Firecracker: Lightweight Virtualization for Serverless Applications</a><span>（2020-02）</span></li>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/claude-code-sandboxing">Beyond permission prompts: making Claude Code more secure and autonomous</a><span>（2025-10）</span></li>
+    <li>Cloudflare · <a href="https://blog.cloudflare.com/dynamic-workers/">Sandboxing AI agents, 100x faster</a><span>（2026-03）</span></li>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/how-we-contain-claude">How we contain Claude across products</a><span>（2026-05）</span></li>
+    <li>DeepSeek · <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a><span>（2026-09）</span></li>
+  </ul>
+</div>

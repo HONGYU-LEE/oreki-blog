@@ -5,9 +5,17 @@
   <p><strong>背景</strong>：长周期编码 Agent 动辄跑上百轮工具调用，在成本、延迟与零数据留存（ZDR）约束下很难依赖服务端持久化会话；OpenAI 借 Codex 系列首篇拆解覆盖 CLI / Cloud / IDE 的统一 Harness，并示范 Responses API 的无状态实践。</p>
 </blockquote>
 <p>这篇文章的支点不是循环骨架，而是把无状态请求的 Prompt 设计成「前缀稳定、尾部只追加」的分层结构——其余所有工程手段，几乎都围绕在这套结构上守住 Prompt Cache Hit 展开。</p>
+<!-- concepts [
+  {"term": "Harness", "target": "codex-harness", "label": "请求结构"},
+  {"term": "ZDR", "target": "codex-zdr", "label": "跨轮推理"},
+  {"term": "Prompt Caching", "target": "codex-cache", "label": "命中条件"},
+  {"term": "Append-only", "target": "codex-append", "label": "追加示例"},
+  {"term": "Compaction", "target": "codex-compact", "label": "窗口上限"},
+  {"term": "Encrypted Content", "target": "codex-encrypted", "label": "密文字段"}
+] -->
 <h2>Prompt 分层结构与 Append-only 形态</h2>
 <p>消息按 <code>system &gt; developer &gt; user &gt; assistant</code> 权限分层，并按变动频率由低到高排布，使上一轮完整 Prompt 成为下一轮的精确前缀：</p>
-<figure class="diagram-box">
+<figure class="diagram-box concept-target" id="codex-harness">
 <svg class="diagram" viewBox="0 0 680 330" role="img" aria-label="Codex 无状态 Prompt 分层结构与缓存命中架构图：服务端前置区、会话初态、历史轮次只读命中前缀缓存，尾部只追加并在超限时压缩">
   <defs>
     <marker id="arr-cx" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -71,7 +79,7 @@
 </svg>
 <figcaption>①②③ 保持精确前缀不变以命中 Prompt Caching，④ 严格尾部追加；窗口超限时再整体压缩重建。</figcaption>
 </figure>
-<pre><code>// 第 ④ 层的最小追加形态：每步将密文推理、工具调用与输出原样落入 input 尾部
+<pre id="codex-append" class="concept-target"><code>// 第 ④ 层的最小追加形态：每步将密文推理、工具调用与输出原样落入 input 尾部
 input.push(
   { type: "reasoning", summary: [...], encrypted_content: "gAAAAAB..." },
   { type: "function_call", name: "shell", arguments: '{"command":"cat README.md"}', call_id: "call_1" },
@@ -79,14 +87,14 @@ input.push(
 );
 // 返回 assistant 消息结束本轮；下轮继续追加该 assistant 与新 user 消息</code></pre>
 <h2>围绕这套结构，如何守住 Cache Hit？</h2>
-<blockquote>重复采样远比多传 JSON 贵：Codex 刻意不用 <code>previous_response_id</code> 换取无状态与 ZDR 合规，再靠严格 append-only 把采样开销从 O(N²) 压回 O(N)。</blockquote>
+<blockquote id="codex-cache" class="concept-target">重复采样远比多传 JSON 贵：Codex 刻意不用 <code>previous_response_id</code> 换取无状态与 ZDR 合规，再靠严格 append-only 把采样开销从 O(N²) 压回 O(N)。</blockquote>
 <table>
 <thead><tr><th>触发场景</th><th>破坏缓存或撞限的原因</th><th>Codex 的工程解法</th></tr></thead>
 <tbody>
-<tr><td><strong>ZDR 下的跨轮推理</strong></td><td>放弃服务端存状态后，推理过程无法留存服务端直接复用</td><td>随请求往返 <code>encrypted_content</code> 密文（OpenAI 仅存客户解密密钥），兼顾无状态与推理连贯</td></tr>
+<tr id="codex-zdr" class="concept-target"><td><strong>ZDR 下的跨轮推理</strong></td><td>放弃服务端存状态后，推理过程无法留存服务端直接复用</td><td>随请求往返 <code id="codex-encrypted" class="concept-target">encrypted_content</code> 密文（OpenAI 仅存客户解密密钥），兼顾无状态与推理连贯</td></tr>
 <tr><td><strong>中途切 <code>cwd</code> 或权限</strong></td><td>原地修改前部的 <code>&lt;permissions instructions&gt;</code> 或 <code>&lt;environment_context&gt;</code> 会击穿后续整段缓存</td><td>不动旧消息，改为在 <code>input</code> 末尾追加同格式新消息覆盖状态</td></tr>
 <tr><td><strong>MCP 变更或切模型</strong></td><td><code>tools</code> 与模型专属 <code>instructions</code> 位于最前端，枚举乱序或动态改表会触发全段 Cache Miss</td><td>修复早期 MCP 工具无序枚举 bug，保持确定性排序；尽量避免会话内切模型或响应 <code>notifications/tools/list_changed</code> 改表</td></tr>
-<tr><td><strong>上下文超 <code>auto_compact_limit</code></strong></td><td>只追加终会打满窗口；早期手动 <code>/compact</code> 靠文本总结替换 <code>input</code> 易丢细节</td><td>自动调 <code>/responses/compact</code>，返回带不透明 <code>type=compaction</code>（<code>encrypted_content</code>）的紧凑列表并重建前缀</td></tr>
+<tr id="codex-compact" class="concept-target"><td><strong>上下文超 <code>auto_compact_limit</code></strong></td><td>只追加终会打满窗口；早期手动 <code>/compact</code> 靠文本总结替换 <code>input</code> 易丢细节</td><td>自动调 <code>/responses/compact</code>，返回带不透明 <code>type=compaction</code>（<code>encrypted_content</code>）的紧凑列表并重建前缀</td></tr>
 </tbody>
 </table>
 <h2>这套设计的边界在哪里？</h2>

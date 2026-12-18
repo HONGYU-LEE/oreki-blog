@@ -8,6 +8,14 @@
 <p>「工程部上季度谁的差旅费超了预算？」Anthropic 的例子里，团队有 20 人，预算按职级划分。最终名单只有两三个人。可按逐次调用的方式，它会先读完 2,000 多条报销明细。</p>
 <p>这里有两笔独立的开销。<strong>找到正确的工具之前，模型要读多少定义？找到之后，又有多少数据必须经过模型？</strong></p>
 
+<!-- concepts [
+  {"term": "MCP", "target": "agent-mcp", "label": "代码模块"},
+  {"term": "Tool Search", "target": "agent-search", "label": "按需发现"},
+  {"term": "Deferred Loading", "target": "agent-defer", "label": "加载标记"},
+  {"term": "PTC", "target": "agent-ptc", "label": "差旅统计"},
+  {"term": "Code Mode", "target": "agent-mode", "label": "执行路径"},
+  {"term": "RPC", "target": "agent-rpc", "label": "跨 Worker 调用"}
+] -->
 <h2>先决定工具该做到哪一步</h2>
 <p>把后端 API 逐个暴露给 Agent，等于把业务系统里的查询、关联和分页逻辑都留给模型。Anthropic 在工具设计里举了一个简单的例子，用 <code>search_logs</code> 返回命中行和附近上下文，就能省掉读取整份日志再查找的步骤。</p>
 <p>同样的取舍放到差旅查询上，关键在于业务规则是否稳定。</p>
@@ -20,13 +28,13 @@
 <h2>把工具目录留在上下文之外</h2>
 <p>工具库变大后，即使只查差旅，也可能先加载日历、工单和代码仓库的全部定义。Anthropic 给出了两种按需发现的方式。</p>
 <ul>
-  <li><strong>Tool Search</strong> 保留常用工具，把长尾工具标为 <code>defer_loading</code>。模型先搜索，再加载命中工具的完整定义。代价是首次使用前多一次查找。</li>
-  <li><strong>MCP 代码模块</strong> 把服务组织成目录、工具映射成函数。模型先列目录，再按需读取函数签名和实现，无需预先展开整棵目录树。</li>
+  <li id="agent-search" class="concept-target"><strong>Tool Search</strong> 保留常用工具，把长尾工具标为 <code id="agent-defer" class="concept-target">defer_loading</code>。模型先搜索，再加载命中工具的完整定义。代价是首次使用前多一次查找。</li>
+  <li id="agent-mcp" class="concept-target"><strong>MCP 代码模块</strong> 把服务组织成目录、工具映射成函数。模型先列目录，再按需读取函数签名和实现，无需预先展开整棵目录树。</li>
 </ul>
 <p>如果模型已找对工具，却总把参数填错，继续调搜索就没有帮助了。JSON Schema 能规定季度是字符串，但表达不了编号约定与可选字段组合；调用示例（如 <code>get_expenses("u123", "Q3")</code>）能直接展示员工标识与季度的写法，参数之间有依赖时可用 <code>input_examples</code> 给出合法组合。</p>
 
 <h2>让代码接手中间结果</h2>
-<p>在 Anthropic 的 Programmatic Tool Calling（PTC）里，模型写出一段 Python 程序。程序按职级去重查预算，并发拉取每个人的明细，在执行环境内求和、比较，最后只打印超支名单。</p>
+<p id="agent-ptc" class="concept-target">在 Anthropic 的 Programmatic Tool Calling（PTC）里，模型写出一段 Python 程序。程序按职级去重查预算，并发拉取每个人的明细，在执行环境内求和、比较，最后只打印超支名单。</p>
 
 <figure class="diagram-box">
   <svg class="diagram" viewBox="0 0 680 238" role="img" aria-label="Claude 写出 Python 程序，程序向客户端请求查询工具。明细返回执行环境，只有汇总后的超支名单进入模型上下文。">
@@ -63,12 +71,12 @@
   <figcaption>PTC 中的自定义工具仍由客户端执行。20 次按人查询可以并发，仍然是 20 次请求，但模型无需逐次读取明细、决定下一步。</figcaption>
 </figure>
 
-<p>Cloudflare 的 Code Mode 也让模型写程序来调用工具。两种实现的区别在于谁运行程序，以及程序通过什么路径触达业务系统。</p>
+<p id="agent-mode" class="concept-target">Cloudflare 的 Code Mode 也让模型写程序来调用工具。两种实现的区别在于谁运行程序，以及程序通过什么路径触达业务系统。</p>
 <table>
   <thead><tr><th>调用方案</th><th>执行环境与工具访问路径</th></tr></thead>
   <tbody>
     <tr><td>PTC</td><td>Python 在平台托管的执行环境中运行。客户端用 <code>allowed_callers</code> 指定可供程序调用的工具，收到请求后执行并回传结果。</td></tr>
-    <tr><td>Code Mode</td><td>Cloudflare 把 MCP 工具映射为 TypeScript 接口。生成的 JavaScript 在 Dynamic Worker 的 V8 Isolate 中运行，经 RPC 调用父 Worker 暴露的绑定，无需通用网络访问。</td></tr>
+    <tr id="agent-rpc" class="concept-target"><td>Code Mode</td><td>Cloudflare 把 MCP 工具映射为 TypeScript 接口。生成的 JavaScript 在 Dynamic Worker 的 V8 Isolate 中运行，经 RPC 调用父 Worker 暴露的绑定，无需通用网络访问。</td></tr>
   </tbody>
 </table>
 

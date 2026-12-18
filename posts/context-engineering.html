@@ -5,8 +5,14 @@
   <p><strong>背景</strong>：Agent 从单轮问答转向多轮自主调工具后，只雕琢系统提示词已远远不够；Anthropic Applied AI 团队结合 Claude Code 与 Sonnet 4.5 平台实践，系统梳理了面向长周期 Agent 的上下文治理框架。</p>
 </blockquote>
 <p>长周期 Agent 每轮都会把工具输出与历史滚雪球式塞回窗口；本文的唯一主线是把上下文当成有限注意力预算（Attention Budget），在每步推理前只保留最小高信号 token 集合。</p>
+<!-- concepts [
+  {"term": "Context Rot", "target": "rot", "label": "上下文退化"},
+  {"term": "Compaction", "target": "compact", "label": "压缩历史", "definition": "把对话历史浓缩成摘要，给后续推理腾出空间。"},
+  {"term": "Structured Notes", "target": "notes", "label": "外置笔记"},
+  {"term": "Subagent", "target": "delegate", "label": "独立探索"}
+] -->
 <h2>为什么窗口越大，依然躲不开 Context Rot？</h2>
-<blockquote>标称窗口变大解决不了信息污染——上下文退化（Context Rot）呈连续梯度而非硬悬崖，输入越长越稀释检索精度与长距推理。</blockquote>
+<blockquote id="rot" class="concept-target">标称窗口变大解决不了信息污染——上下文退化（Context Rot）呈连续梯度而非硬悬崖，输入越长越稀释检索精度与长距推理。</blockquote>
 <ul>
   <li><strong>全注意力稀释</strong>：Transformer 需在 <code>n</code> 个 token 间维护 <code>n²</code> 两两关系，序列拉长必然摊薄注意力聚焦。</li>
   <li><strong>训练分布偏短</strong>：预训练语料中短序列占主导，处理超长距依赖的专门参数天然不足。</li>
@@ -88,9 +94,9 @@
 <table>
 <thead><tr><th>策略</th><th>核心机制与典型实现</th><th>权衡与适用场景</th></tr></thead>
 <tbody>
-<tr><td><strong>Compaction（压缩重启）</strong></td><td>逼近上限时摘要历史并重开窗口（Claude Code 保留架构决策、未解 bug 与最近访问的 5 个文件）；最轻量安全的第一刀是 <strong>Tool Result Clearing</strong>（清掉深层旧工具输出）</td><td>适合密集多轮往返的连续对话；调优须<strong>先保召回再提精度</strong>，压缩过猛会丢失后续才显露关键性的隐性细节</td></tr>
-<tr><td><strong>Structured Notes（外置笔记）</strong></td><td>周期性把计划、计数与依赖写到窗口外（如 <code>NOTES.md</code>、to-do list 或平台 file-based Memory Tool），上下文重置后再回读</td><td>开销极低，可跨数千步保目标连贯（如 Claude 玩宝可梦跨重置续跑）；适合有清晰里程碑的迭代开发</td></tr>
-<tr><td><strong>Subagent 隔离</strong></td><td>主 Agent 管高层规划，专职 Subagent 在干净窗口里消耗数万 token 深搜，仅回传 <strong>1,000–2,000 token</strong> 浓缩摘要</td><td>彻底隔绝底层探索噪声，但编排与 token 成本更高；适合可并行拆解的复杂研究与分析</td></tr>
+<tr id="compact" class="concept-target"><td><strong>Compaction（压缩重启）</strong></td><td>逼近上限时摘要历史并重开窗口（Claude Code 保留架构决策、未解 bug 与最近访问的 5 个文件）；最轻量安全的第一刀是 <strong>Tool Result Clearing</strong>（清掉深层旧工具输出）</td><td>适合密集多轮往返的连续对话；调优须<strong>先保召回再提精度</strong>，压缩过猛会丢失后续才显露关键性的隐性细节</td></tr>
+<tr id="notes" class="concept-target"><td><strong>Structured Notes（外置笔记）</strong></td><td>周期性把计划、计数与依赖写到窗口外（如 <code>NOTES.md</code>、to-do list 或平台 file-based Memory Tool），上下文重置后再回读</td><td>开销极低，可跨数千步保目标连贯（如 Claude 玩宝可梦跨重置续跑）；适合有清晰里程碑的迭代开发</td></tr>
+<tr id="delegate" class="concept-target"><td><strong>Subagent 隔离</strong></td><td>主 Agent 管高层规划，专职 Subagent 在干净窗口里消耗数万 token 深搜，仅回传 <strong>1,000–2,000 token</strong> 浓缩摘要</td><td>彻底隔绝底层探索噪声，但编排与 token 成本更高；适合可并行拆解的复杂研究与分析</td></tr>
 </tbody>
 </table>
 <h2>这套方法论的边界在哪里？</h2>

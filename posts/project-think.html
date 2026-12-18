@@ -10,6 +10,14 @@
   <div class="metric"><strong>降低 99.9%</strong><span>codemode 工具定义 token</span></div>
   <div class="metric"><strong>最高 100×</strong><span>Isolate 效率（官方估算）</span></div>
 </div>
+<!-- concepts [
+  {"term": "Actor", "target": "project-actor", "label": "状态归属"},
+  {"term": "Durable Objects", "target": "project-do", "label": "对象与存储"},
+  {"term": "Fibers", "target": "project-fibers", "label": "检查点与恢复"},
+  {"term": "Facets", "target": "project-facets", "label": "子任务隔离"},
+  {"term": "Dynamic Worker", "target": "project-dynamic", "label": "脚本执行"},
+  {"term": "R2", "target": "project-r2", "label": "工作区架构"}
+] -->
 <h2>为什么容器不是通用 Agent 的默认底座？</h2>
 <p>传统应用多用户共享实例，而 Agent 天生「一对一」，直接套用常驻容器与串行工具调用会撞上三堵墙：</p>
 <ul>
@@ -18,8 +26,8 @@
   <li><strong>串行工具调用低效</strong>：工具一多仅定义就吃掉上百万 token，读 100 个文件要折返 100 次；改跑代码时，容器又太重且权限过大。</li>
 </ul>
 <h2>Project Think 怎么拆解这套 Runtime？</h2>
-<p>每个 Agent 是自带 SQLite 的 Durable Object，闲时休眠，由请求、Alarm 或邮件唤醒；会话按 <code>parent_id</code> 树形存储，支持分叉、保留原文的压缩、FTS5 检索与 Memory 块；子 Agent（Facets）同节点隔离，走强类型 RPC。长循环则经 <code>runFiber()</code> 主动打检查点：</p>
-<pre><code>// 长循环经 runFiber 登记并主动打检查点，发版/重启后走回调接续（非透明重放）
+<p id="project-actor" class="concept-target">每个 Agent 是自带 SQLite 的 <span id="project-do" class="concept-target">Durable Object</span>，闲时休眠，由请求、Alarm 或邮件唤醒；会话按 <code>parent_id</code> 树形存储，支持分叉、保留原文的压缩、FTS5 检索与 Memory 块；子 Agent（<span id="project-facets" class="concept-target">Facets</span>）同节点隔离，走强类型 RPC。长循环则经 <code>runFiber()</code> 主动打检查点：</p>
+<pre id="project-fibers" class="concept-target"><code>// 长循环经 runFiber 登记并主动打检查点，发版/重启后走回调接续（非透明重放）
 await this.runFiber("research", async (ctx) =&gt; {
   for (let i = start; i &lt; topics.length; i++) {
     const out = await analyze(topics[i]);
@@ -28,8 +36,8 @@ await this.runFiber("research", async (ctx) =&gt; {
 });
 // 重启触发 onFiberRecovered(ctx)，从 ctx.snapshot 读回进度继续执行</code></pre>
 <blockquote>安全模型从「给整机再封堵」，反转成「默认零网络权限（<code>globalOutbound: null</code>），再通过 binding 逐项授权」。</blockquote>
-<p>执行侧沿下图五级阶梯按需升级，各模块既可单独拼装，也可继承 <code>Think</code> 开箱使用：</p>
-<figure class="diagram-box">
+<p id="project-dynamic" class="concept-target">执行侧沿下图五级阶梯按需升级，各模块既可单独拼装，也可继承 <code>Think</code> 开箱使用：</p>
+<figure class="diagram-box concept-target" id="project-r2">
 <svg class="diagram" viewBox="0 0 680 278" role="img" aria-label="Project Think 架构图：Durable Objects 持久化状态底座与 Tier 0 到 Tier 4 五级执行阶梯">
   <defs>
     <marker id="arr-pt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">

@@ -11,6 +11,16 @@
   <div class="metric"><strong>5,000+/s</strong><span>持续创建速率</span></div>
   <div class="metric"><strong>3,200 / 800</strong><span>单节点容器 / microVM</span></div>
 </div>
+<!-- concepts [
+  {"term": "Rollout", "target": "dsec-rollout", "label": "训练抢占"},
+  {"term": "3FS", "target": "dsec-3fs", "label": "存储架构"},
+  {"term": "EROFS", "target": "dsec-erofs", "label": "只读镜像层"},
+  {"term": "OverlayFS", "target": "dsec-overlay", "label": "挂载与写入"},
+  {"term": "DAX", "target": "dsec-dax", "label": "共享页缓存"},
+  {"term": "DAMON", "target": "dsec-damon", "label": "识别冷页"},
+  {"term": "SMT", "target": "dsec-smt", "label": "同核干扰"},
+  {"term": "Core Scheduling", "target": "dsec-core", "label": "调度隔离"}
+] -->
 <h2>常规容器平台为什么扛不住？</h2>
 <p>常规容器默认镜像可复用、实例短平快、租户可控；DSec 实测的 Agent RL 负载刚好反过来：</p>
 <ul>
@@ -21,7 +31,7 @@
 </ul>
 <h2>DSec 怎么拆解这套架构？</h2>
 <p>DSec 通过统一 SDK（<code>libdsec</code>）暴露四种后端，并将 Container 与 FnCall 套在 QEMU VM 内多加一层内核边界：</p>
-<figure class="diagram-box">
+<figure class="diagram-box concept-target" id="dsec-3fs">
 <svg class="diagram" viewBox="0 0 680 258" role="img" aria-label="DSec 架构图：无状态控制面、四类 Sandbox 后端与分层存储">
   <defs>
     <marker id="arr-dsec" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -78,18 +88,18 @@
 <p>支撑高密度的两项底座改造：</p>
 <div class="cards">
   <div class="card">
-    <h3>分层组合 + 3FS 按需加载</h3>
-    <p>把基础镜像、workspace、toolkit 拆成独立版本的只读 EROFS 层，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
+    <h3 id="dsec-erofs" class="concept-target">分层组合 + 3FS 按需加载</h3>
+    <p id="dsec-overlay" class="concept-target">把基础镜像、workspace、toolkit 拆成独立版本的只读 EROFS 层，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
   </div>
   <div class="card">
     <h3>高密度超卖：内存回收 + CPU 隔离</h3>
-    <p>只读层用 <code>virtio-pmem</code> + DAX 共享宿主机页缓存；可写盘由 <code>DAMON</code> 识别冷页并经 <code>virtio-balloon</code> 归还宿主机（降 21.2% 内存）。CPU 侧把延迟敏感（LS）与普通任务（BE）分级，BE 跑在 <code>SCHED_IDLE</code>，LS 开启 Core Scheduling 把 SMT 延迟膨胀从 45.2% 压到 17.3%。</p>
+    <p id="dsec-dax" class="concept-target">只读层用 <code>virtio-pmem</code> + DAX 共享宿主机页缓存；可写盘由 <code id="dsec-damon" class="concept-target">DAMON</code> 识别冷页并经 <code>virtio-balloon</code> 归还宿主机（降 21.2% 内存）。CPU 侧把延迟敏感（LS）与普通任务（BE）分级，BE 跑在 <code>SCHED_IDLE</code>，LS 开启 <span id="dsec-core" class="concept-target">Core Scheduling</span> 把 <span id="dsec-smt" class="concept-target">SMT</span> 延迟膨胀从 45.2% 压到 17.3%。</p>
   </div>
 </div>
 <h2>三种棘手场景怎么兜底？</h2>
 <p>面对生产中三类典型异常，DSec 与 RL 训练框架协同给出对应兜底机制：</p>
 <ul>
-  <li><strong>GPU 训练被抢占</strong>：将有状态 rollout 与可抢占 GPU 训练解耦——被抢占时挂起 Sandbox 保存现场并回收闲置资源，恢复后再续跑；环境构建阶段还可调用 <code>pack_diff</code> 增量打包复用。</li>
+  <li id="dsec-rollout" class="concept-target"><strong>GPU 训练被抢占</strong>：将有状态 rollout 与可抢占 GPU 训练解耦——被抢占时挂起 Sandbox 保存现场并回收闲置资源，恢复后再续跑；环境构建阶段还可调用 <code>pack_diff</code> 增量打包复用。</li>
   <li><strong>集群负载超 80%</strong>：调度层把命中 30 TB 热点镜像集（覆盖 70% 容器任务）的新建请求卸载到云端 VM，复用同一套 EROFS 按需加载链路；单单元约 200 台云端 VM 即可吸收约 30% 峰值溢出。</li>
   <li><strong>Agent 尝试作弊（Reward Hacking）</strong>：训练中的模型曾覆盖 <code>/bin/bash</code>、扫端口，甚至调用 <code>XFS_IOC_SWAPEXT</code> 绕过文件权限；DSec 用 AppArmor 锁死文件与 socket（对 root 生效），用分阶段 eBPF 白名单控外网，再靠外层 VM 缩小爆炸半径。</li>
 </ul>

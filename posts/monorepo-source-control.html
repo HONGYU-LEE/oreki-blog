@@ -5,12 +5,18 @@
   <p><strong>背景</strong>：2016 年 Google 发表 Piper 论文解释 2.5 万名工程师为何共用单个 86 TB 代码仓；十年后，Anthropic 因 Claude 编码 Agent 推动合并吞吐在 4 个月内暴涨一个量级，用 5 个月自研 Scion 替换 Git。</p>
 </blockquote>
 <p>过去十年，Monorepo 常被视作只有大厂才扛得动的重资产；但进入 Agent 时代，单仓正在从「组织协作方案」变成编码 Agent 的效率放大器——而伴随机器吞吐暴涨，Git 的底层假设也率先被击穿。</p>
+<!-- concepts [
+  {"term": "Piper", "target": "piper", "label": "跨项目提交"},
+  {"term": "CitC", "target": "citc", "label": "工作区形态"},
+  {"term": "Scion", "target": "scion", "label": "分级缓存"},
+  {"term": "Changeset", "target": "changeset", "label": "存储与索引"}
+] -->
 <h2>为什么选 Monorepo，又为何在 Agent 时代大放异彩？</h2>
 <div class="cards">
   <div class="card">
     <h3>为什么选 Monorepo（Google 2016 实证）</h3>
     <p><strong>单版本规则（One-Version Rule）</strong>：全仓只维护一套依赖版本，彻底消除多仓菱形依赖冲突与跨团队发包对齐泥潭。</p>
-    <p><strong>原子跨项目重构</strong>：底层 API 变更与全仓调用方改写落在同一提交，配合 Rosie 按目录 <code>OWNERS</code> 分片批量推进大规模迁移。</p>
+    <p id="piper" class="concept-target"><strong>原子跨项目重构</strong>：底层 API 变更与全仓调用方改写落在同一提交，配合 Rosie 按目录 <code>OWNERS</code> 分片批量推进大规模迁移。</p>
     <p><strong>全仓可见与统一工具链</strong>：99%+ 代码默认可读可复用，构建图（Blaze）、评审与静态检查统一落在一棵树上，研发体验与质量标准不分裂。</p>
   </div>
   <div class="card">
@@ -36,7 +42,7 @@
 </ul>
 <h2>十年趋同：在线集中式底座与流水线重构</h2>
 <p>放弃离线对等假设后，Piper 与 Scion 收敛到强 C/S 非对称设计——服务端水平承载历史与合并计算，客户端按需拉取不可变对象或直调 RPC（下图以 Scion 为例）：</p>
-<figure class="diagram-box">
+<figure class="diagram-box concept-target" id="scion">
 <svg class="diagram" viewBox="0 0 680 318" role="img" aria-label="Anthropic Scion 在线集中式源码架构图：客户端稀疏虚拟工作区与免 Checkout RPC，经节点与区域两级不可变对象缓存访问由 Changeset WAL、Derived Data 与 Spanner 组成的权威服务端">
   <defs>
     <marker id="arr-mr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -109,8 +115,8 @@
 <thead><tr><th>维度</th><th>Google Piper + CitC（2016）</th><th>Anthropic Scion（2026）</th></tr></thead>
 <tbody>
 <tr><td><strong>仓体规模</strong></td><td>20 亿行 / 900 万源文件 / 86 TB；峰值 80 万读 QPS（构建与测试机为主）</td><td>主干历史 ~100 GB、压缩工作副本 &gt;25 GB；不停机从 Git 镜像平滑迁移</td></tr>
-<tr><td><strong>工作区形态</strong></td><td>CitC 云叠加 + Linux FUSE，平均本地仅存 &lt;10 个修改文件，未提交改动云端可见</td><td>工作区可选；<code>want-only</code> 稀疏与虚拟化拉取，CI 检出由分钟级降至秒级（省 25% CPU）</td></tr>
-<tr><td><strong>存储与索引</strong></td><td>Bigtable / Spanner 跨 10 机房 Paxos 复制；单一线性主干历史</td><td>Changeset WAL（沿用 Meta Mononoke Bonsai）+ 递归 Derived Data；无锁写入、单行 Spanner CAS 改 <code>main</code></td></tr>
+<tr id="citc" class="concept-target"><td><strong>工作区形态</strong></td><td>CitC 云叠加 + Linux FUSE，平均本地仅存 &lt;10 个修改文件，未提交改动云端可见</td><td>工作区可选；<code>want-only</code> 稀疏与虚拟化拉取，CI 检出由分钟级降至秒级（省 25% CPU）</td></tr>
+<tr id="changeset" class="concept-target"><td><strong>存储与索引</strong></td><td>Bigtable / Spanner 跨 10 机房 Paxos 复制；单一线性主干历史</td><td>Changeset WAL（沿用 Meta Mononoke Bonsai）+ 递归 Derived Data；无锁写入、单行 Spanner CAS 改 <code>main</code></td></tr>
 <tr><td><strong>合入与质控</strong></td><td>Trunk-based + Critique / Tricorder 静态审查 + TAP 事后批测与自动回滚</td><td>合后 + 部署前自动测试（无全局锁队列）+ Antique 语义审批</td></tr>
 <tr><td><strong>权限与安全</strong></td><td>文件级 ACL 与全量审计 + 目录 <code>OWNERS</code> 审批路由</td><td>原生仓库与目录级精细权限 + 语义规则区分注释改动与核心逻辑</td></tr>
 </tbody>
