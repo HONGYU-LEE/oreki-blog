@@ -1,38 +1,29 @@
 ---
 name: oreki-blog-writer
-description: Write, edit, proofread, preview, and publish concise Chinese technical digest posts for the oreki-blog repository. Use whenever the user asks to summarize a technical blog post or paper into oreki-blog, edit existing blog articles, or manage oreki-blog content.
+description: 为 oreki-blog 新写、合并、校对、预览或发布中文技术笔记，评估新材料与存量文章是否重叠，处理指定组件和链接的局部修改。
 ---
-# oreki-blog Writing & Mandatory Review Workflow
 
-Treat `WRITING.md` as the single source of truth for article archetypes, title/summary rules, source list formatting, wording, component snippets, and tag policy, paired with `templates/post.html`. **Step 3 (Mandatory Review) is a hard gate and must NEVER be skipped before delivering a draft or pushing.**
+# oreki-blog 写作流程
 
-## Step 1: Read Standards, Analyze Context & Cross-Check
-- Read `WRITING.md` and `templates/post.html`.
-- Read the primary source(s) in full. Verify mechanisms, exact metrics, evaluation scope (measured vs. estimated), limitations, and original publication year-month (`YYYY-MM`).
-- **Anchor Original Context**: Identify who built the system, under what business constraint (offline training / online hosting / internal debugging / platform adoption), what macro pain point drove it, and what vendor assumptions it carries.
-- **Community Cross-Check**: Search for high-signal engineering discussions (HN, production post-mortems, deep reading notes) to uncover real-world pitfalls or unquantified gaps omitted by official posts. Verify exact URLs and strictly separate external commentary from primary-source facts.
+## 1. 确定本次能改什么
 
-## Step 2: Draft the Post
-- Calibrate for **mid-to-senior engineers**: skip 101 boilerplate and CLI/product manual trivia; go straight to motivation, core structural pivot, trade-offs, and production constraints.
-- Create/edit `posts/<ascii-slug>.html` from `templates/post.html` (omit deprecated `image`; `tags` strictly 2–3 entries: concrete technical modules + source, never duplicating `category`).
-- Follow `WRITING.md` §2 for homepage-recall titles and `description` (35–60 chars, no meta-filler like 「本文介绍 / 拆解 / 看看如何」, directly state mechanism, condition, or result).
-- Keep fixed structural slots (`context`, primary `svg`, `callout`, optional `notes`, source block) distinct from body presentation containers (pick 2–3 from `.metrics`, `<pre><code>`, `<blockquote>`, `<table>`/`<ul>`, `.cards`, `<details class="fold">`, optional `.demo`).
-- Keep SVGs uniform (`viewBox="0 0 680 ..."`, `font-size="10.5–13"`, theme CSS variables only); in multi-system comparisons, draw ONE concrete system per SVG and put cross-system mapping in a table.
-- Keep `.demo` copy in semantic `.demo-panel` HTML (JS toggles `hidden` and `aria-pressed` only) so site search and `Ctrl+F` stay 100% indexed.
-- Follow `WRITING.md` §1 & `check.mjs` for source formatting: inline `原文链接（YYYY-MM）· <a href="...">Title</a>` for single-source posts; chronological `<div class="sources">` list for multi-source posts (omit publisher prefix if shared; prefix every item with `机构名 · ` when multiple publishers are cited).
+先读仓库根目录 AGENTS.md、目标文章和实际改动。保存编辑前的内容，核对 main 上的版本，区分用户本地修改与过期副本。只在授权范围内操作。
 
-## Step 3: Mandatory Self-Review & Revision (Hard Gate)
-Before previewing or delivering, verify and fix all 5 checks:
-1. **Context, Fact & Scope Accuracy**: Original scenario, adoption rationale ("why"), mechanism nuances, measured vs. estimated, and primary facts vs. synthesis/external links strictly separated and accurately attributed.
-2. **Zero Cross-Block Redundancy**: `description`, `context`, opening `<p>`, `.metrics`, `<pre><code>`, tables/cards, SVG, folds, `.demo`, `.callout`, and `.notes` do not repeat the same facts.
-3. **Mid-to-Senior Conciseness**: No rigid reading-time ceiling; remove 101 filler while letting length follow technical density.
-4. **Terminology & Numeric Formatting**: Zero banned/awkward terms (`check.mjs`), consistent English casing (`Runtime`, `Sandbox`, `Memory`, `Harness`, `Session`, `Subagent`, `Dynamic Worker`, `token`), ratios as `A → B`, `1 / N`, or `降低 XX%`.
-5. **Title/Summary, Heading, Links & Script Alignment**: Confirm title + summary complement each other; update internal link text if any title changed; every `<h2>` matches its section; `tags` has 2–3 entries; `.sources` passes chronological/publisher checks; `<script>` blocks contain zero Chinese prose.
+| 请求 | 范围和验收 |
+| --- | --- |
+| 审查、选题或询问是否合并 | 只读。对照原文和站内文章，给出结论、依据与建议，不改文件、不发布。 |
+| 只加卡片、链接或样式 | 改指定组件和必要定位标记。与编辑前逐字对比，移除新增部分后能恢复原稿。其他发现单列。 |
+| 全文修订 | 在授权范围内调整结构与表述。核对动机、量级、实验基准和限制，说明删减的重要事实及原因。 |
+| 新写或合并 | 读 WRITING.md 和 templates/post.html。先写出中心问题，明确与已有笔记的分工，再起草。合并材料不自动删除旧文。 |
 
-## Step 4: Build & Automated Gate
-- Run `node build.mjs && node check.mjs` in the repository root and confirm all checks pass.
+## 2. 取证与编辑
 
-## Step 5: Preview & Deliver
-- Provide a self-contained HTML preview artifact (`body.blog-preview` scoped CSS, light/dark toggle, TOC, SVG, demos; `UserFacing: true`, `RequestFeedback: false`) unless the user requested text/diff only.
-- Briefly summarize key self-review fixes made.
-- Wait for user confirmation before `git commit` and `git push origin main` (unless already authorized).
+按任务读取 WRITING.md 相关章节。新写和全文修订精读一手资料，核对出处、日期、场景、关键机制和数据。局部编辑只核验相关内容。遇到争议或外推时查实测、复盘或反例，标清推论归属。没有可靠补充时省略延伸讨论。
+
+## 3. 必经校对
+
+按 WRITING.md 第 0 节逐项自检。只修正范围内的问题。复查最终差异，重点确认修改没有删掉理解结论所需的背景。调整工作流时使用 [三个回归样例](evals.md) 比较修改前后的行为。
+
+## 4. 验证与交付
+
+执行 AGENTS.md 的检查。参照 WRITING.md 第 6 节验收渲染效果。除非用户只要文本或差异，提供可打开的预览，保留深浅主题、目录、图示和交互。简述校对结果及范围外发现，依照用户授权决定是否发布。
