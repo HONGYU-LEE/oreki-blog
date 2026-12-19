@@ -1,5 +1,5 @@
 <!--
-{"title":"Codex：无状态 Agent Loop 的 Prompt 结构与前缀缓存","date":"2026-12-17","category":"Agent Infra","tags":["Runtime","Context","OpenAI"],"description":"Codex 将新消息追加到 Prompt 末尾，缓存命中时可复用相同前缀的计算结果。"}
+{"title":"Codex：无状态 Agent Loop 的 Prompt 结构与前缀缓存","date":"2026-12-17","category":"Agent Infra","tags":["Context","Prompt Caching"],"sources":["OpenAI"],"description":"Codex 将新消息追加到 Prompt 末尾，缓存命中时可复用相同前缀的计算结果。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：长周期编码 Agent 动辄跑上百轮工具调用，在成本、延迟与零数据留存（ZDR）约束下很难依赖服务端持久化会话；OpenAI 借 Codex 系列首篇拆解覆盖 CLI / Cloud / IDE 的统一 Harness，并示范 Responses API 的无状态实践。</p>
