@@ -7,7 +7,7 @@ $('#theme').onclick=()=>{
 const dialog=$('dialog'), input=dialog.querySelector('input'),results=$('#results');
 function search(){
   const query=input.value.toLowerCase().trim().split(/\s+/);
-  const filtered=window.notes.filter(a=>query.every(q=>[a.title,a.category,...(a.tags||[]),a.description,a.text].join(' ').toLowerCase().includes(q)));
+  const filtered=window.notes.filter(a=>query.every(q=>[a.title,a.category,...(a.tags||[]),...(a.sources||[]),a.description,a.text].join(' ').toLowerCase().includes(q)));
   results.replaceChildren();
   for(const a of filtered){
     const link=document.createElement('a'), description=document.createElement('small');
@@ -31,6 +31,9 @@ document.addEventListener('keydown',e=>{
 });
 const select=$('#category');
 if(select){
+  const source=$('#source');
+  const validSources=new Set(source?[...source.options].map(option=>option.value):[]);
+  const sourceLinks=[...document.querySelectorAll('.entry a[data-source]')];
   const tagBar=$('.tag-bar');
   const tagButtons=[...document.querySelectorAll('.tag-bar .tag')];
   const entryTags=[...document.querySelectorAll('.entry .tag[data-tag]')];
@@ -57,6 +60,7 @@ if(select){
   function syncUrl(){
     const url=new URL(location.href);
     if(select.value)url.searchParams.set('category',select.value);else url.searchParams.delete('category');
+    if(source?.value)url.searchParams.set('source',source.value);else url.searchParams.delete('source');
     if(activeTag)url.searchParams.set('tag',activeTag);else url.searchParams.delete('tag');
     if(order==='updated')url.searchParams.set('sort',order);else url.searchParams.delete('sort');
     try{history.replaceState(null,'',url)}catch{}
@@ -68,12 +72,14 @@ if(select){
       try{tags=JSON.parse(card.dataset.tags||'[]')}catch{}
       const catOk=!select.value||card.dataset.category===select.value;
       const tagOk=!activeTag||tags.includes(activeTag);
-      const show=catOk&&tagOk;
+      const sourceOk=!source?.value||JSON.parse(card.dataset.sources||'[]').includes(source.value);
+      const show=catOk&&tagOk&&sourceOk;
       card.hidden=!show;
       if(show)visible++;
     }
     for(const b of tagButtons)b.setAttribute('aria-pressed',String(b.dataset.tag===activeTag));
     for(const a of entryTags)a.dataset.active=String(!!activeTag&&a.dataset.tag===activeTag);
+    for(const link of sourceLinks)link.dataset.active=String(link.dataset.source===source.value);
     if(emptyFeed)emptyFeed.hidden=visible>0;
   }
   function setTag(tag){
@@ -88,6 +94,12 @@ if(select){
     const tag=params.get('tag')||'';
     select.value=[...select.options].some(o=>o.value===cat)?cat:'';
     activeTag=validTags.has(tag)?tag:'';
+    // Old bookmarks used ?tag=Cloudflare before publishers had their own filter.
+    if(source){
+      const name=params.get('source')??(activeTag?'':tag);
+      source.value=validSources.has(name)?name:'';
+      if(!activeTag&&source.value&&tag===source.value)syncUrl();
+    }
     filter();
   }
   if(sorting){
@@ -96,6 +108,16 @@ if(select){
     for(const button of sortButtons)button.onclick=()=>{sortFeed(button.dataset.sort);syncUrl()};
   }
   select.onchange=()=>{filter();syncUrl()};
+  if(source){
+    source.onchange=select.onchange;
+    for(const link of sourceLinks)link.onclick=e=>{
+      if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+      e.preventDefault();
+      source.value=source.value===link.dataset.source?'':link.dataset.source;
+      filter();
+      syncUrl();
+    };
+  }
   if(tagBar){
     for(const b of tagButtons)b.onclick=()=>setTag(b.dataset.tag);
   }
@@ -103,7 +125,7 @@ if(select){
     a.onclick=e=>{e.preventDefault();setTag(a.dataset.tag)};
   }
   if(resetBtn){
-    resetBtn.onclick=()=>{select.value='';activeTag='';filter();syncUrl()};
+    resetBtn.onclick=()=>{select.value='';if(source)source.value='';activeTag='';filter();syncUrl()};
   }
   loadFilter();addEventListener('pageshow',loadFilter);
 }
