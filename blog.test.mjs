@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const meta={title:'测试文章',date:'2026-12-18',category:'工程实践',tags:['Google','Monorepo'],
+const meta={title:'测试文章',date:'2026-12-18',category:'工程实践',tags:['Monorepo'],sources:['Google'],
   description:'测试文章用于检查跨页链接、术语复用和草稿隔离，所有测试只写入临时目录，避免影响站点。'};
 const card='<!-- concepts [{"term":"Piper","target":"piper","label":"跨项目提交"}] -->\n';
 const body=`<blockquote class="context"><p>背景</p></blockquote>
@@ -81,6 +81,12 @@ for(const [name,html,fields,reason] of [
   ['duplicate ID',"<i id='piper'></i>"+body,{},/duplicate ID/],
   ['duplicate tag',body,{tags:['Google',' Google ','Monorepo']},/duplicate tags/],
   ['empty tag',body,{tags:['Google',' ']},/non-empty tags/],
+  ['publisher as tag',body,{tags:['openai']},/move publisher/],
+  ['four technical tags',body,{tags:['Runtime','MCP','Sandbox','Context']},/1-3 technical tags/],
+  ['missing topics',body,{tags:[]},/non-empty tags/],
+  ['missing sources',body,{sources:[]},/non-empty sources/],
+  ['duplicate source',body,{sources:['Google','google']},/duplicate sources/],
+  ['unrelated publisher',body,{sources:['Google','AWS']},/one original needs one source/],
   ['source placeholder',body.replace('research.google','example.com'),{},/placeholder URL/],
   ['invalid month',body.replace('2026-01','2026-13'),{},/原文链接/],
   ['missing article','<a href="./absent.html">link</a>'+body,{},/missing local file/]
@@ -133,4 +139,27 @@ test('reject illegal revision dates and revisions before publication',t=>{
   }
   put('posts/a.html',source(body,{updated:'2028-02-29'}));
   run(['build.mjs']);
+});
+
+test('source filter counts posts once per publisher and checks multi-source labels',t=>{
+  const {put,get,run}=fixture(t);
+  const html=body.slice(0,body.indexOf('<p>原文链接'))+`<div class="sources">
+    <p><strong>原文链接</strong></p><ul>
+    <li>Google · <a href="https://research.google/">A</a><span>（2026-01）</span></li>
+    <li>Google · <a href="https://research.google/blog/">B</a><span>（2026-02）</span></li>
+    <li>Cloudflare · <a href="https://blog.cloudflare.com/">C</a><span>（2026-03）</span></li>
+    </ul></div>`;
+  put('posts/b.html',source(html,{sources:['Cloudflare','Google']}));
+  run(['build.mjs']);
+  run(['check.mjs']);
+  const home=get('dist/index.html');
+  assert(home.includes('<option value="Google">Google (2)</option>'));
+  assert(home.includes('<option value="Cloudflare">Cloudflare (1)</option>'));
+  assert(!home.includes('data-tag="Google"'));
+  assert(get('dist/posts/b.html').includes('../index.html?source=Cloudflare'));
+  assert(get('dist/about.html').includes('index.html?source=Google'));
+  assert(get('dist/assets/index.js').includes('"sources":["Cloudflare","Google"]'));
+  put('posts/b.html',source(html,{sources:['Google']}));
+  run(['build.mjs']);
+  run(['check.mjs'],/sources must match/);
 });

@@ -8,13 +8,19 @@ const root=resolve(drafts?'dist-preview':'dist');
 const bannedWords=['原语','事件收件箱','延迟工具调用','保底配额','硬杀上限','高密超售','常驻感','非破坏压缩','长时 Agent','沙箱'];
 const bannedTags=new Set(['容错','异步架构','高可用','性能优化','Benchmark']);
 
-function checkSources(body,file){
+const institutions=new Set(['Anthropic','Cloudflare','AWS','Google','DeepSeek','OpenAI'].map(s=>s.toLowerCase()));
+const topics=new Map();
+
+function checkSources(body,file,declared){
   const html=body.replace(/<!--[\s\S]*?-->/g,'').trim();
   const fail=reason=>file+': 原文链接 — '+reason;
   const start=html.search(/<p>原文链接|<div class="sources">/);
   assert(start>=0,fail('missing source section'));
   const sources=html.slice(start);
-  if(/^<p>原文链接（\d{4}-(?:0[1-9]|1[0-2])）· <a href="https?:\/\/[^"\s]+">[^<]+<\/a><\/p>$/.test(sources))return;
+  if(/^<p>原文链接（\d{4}-(?:0[1-9]|1[0-2])）· <a href="https?:\/\/[^"\s]+">[^<]+<\/a><\/p>$/.test(sources)){
+    assert(declared.length===1,fail('one original needs one source'));
+    return;
+  }
 
   const list=sources.match(/^<div class="sources">\s*<p><strong>原文链接<\/strong><\/p>\s*<ul>([\s\S]+)<\/ul>\s*<\/div>$/);
   assert(list,fail('use an inline dated link or a .sources list'));
@@ -32,6 +38,11 @@ function checkSources(body,file){
   }
   assert(publishers.has(undefined) ? publishers.size===1 : publishers.size>1,
     fail('omit a shared publisher or label every item for multiple publishers'));
+  if(publishers.has(undefined)){
+    assert(declared.length===1,fail('shared publisher needs one source'));
+  }else{
+    assert.deepEqual(new Set(declared),publishers,fail('sources must match the listed publishers'));
+  }
 }
 
 // Collect static targets before checking links, including links to later files.
@@ -95,13 +106,20 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   const descLen=[...(meta.description||'')].length;
   assert(descLen>=35&&descLen<=60,`${file}: description length ${descLen} outside 35-60 chars`);
 
-  assert(Array.isArray(meta.tags)&&meta.tags.every(t=>typeof t==='string'&&t.trim()),file+': expected non-empty tags');
-  const tags=meta.tags.map(t=>t.trim());
-  assert(new Set(tags).size===tags.length,file+': duplicate tags');
-  assert(tags.length>=2&&tags.length<=3,`${file}: expected 2-3 tags, got ${tags.length}`);
-  for(const tag of tags){
-    assert(!bannedTags.has(tag),`${file}: disallowed tag "${tag}"`);
-    assert(tag!==meta.category,`${file}: tag "${tag}" duplicates category`);
+  for(const key of ['tags','sources']){
+    const values=meta[key];
+    assert(Array.isArray(values)&&values.length&&values.every(t=>typeof t==='string'&&t.trim()),
+      file+': expected non-empty '+key);
+    const normalized=values.map(t=>t.trim().toLowerCase());
+    assert(new Set(normalized).size===values.length,file+': duplicate '+key);
+    assert(values.every(t=>t===t.trim()),file+': trim whitespace in '+key);
+    assert(!normalized.includes(meta.category.toLowerCase()),file+': '+key+' duplicates category');
+  }
+  assert(meta.tags.length<=3,file+': expected 1-3 technical tags');
+  for(const name of meta.sources)institutions.add(name.toLowerCase());
+  for(const tag of meta.tags){
+    assert(!bannedTags.has(tag),file+': disallowed tag '+tag);
+    topics.set(tag,file);
   }
 
   for(const word of bannedWords){
@@ -111,7 +129,7 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   const body=raw.slice(metaMatch[0].length).replace(/<!--[\s\S]*?-->/g,'');
   assert(/<blockquote class="context">/.test(body),`${file}: missing <blockquote class="context">`);
   assert(/<div class="callout">/.test(body),`${file}: missing <div class="callout">`);
-  checkSources(body,file);
+  checkSources(body,file,meta.sources);
 
   const proseOnly=body.replace(/<(pre|code|script)\b[^>]*>[\s\S]*?<\/\1>/gi,'');
   const badRatio=proseOnly.match(/(?:^|[^\w.-])-\d+(?:\.\d+)?\s*[×%]/);
@@ -123,6 +141,10 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
 
   const mins=Number(built.match(/<span>(\d+) 分钟阅读<\/span>/)?.[1]||0);
   assert(mins>=1,`${file}: invalid reading time`);
+}
+
+for(const [tag,file] of topics){
+  assert(!institutions.has(tag.toLowerCase()),file+': move publisher '+tag+' from tags to sources');
 }
 
 console.log('Structure, links, sources, scripts, descriptions, tags and terminology checked.');
