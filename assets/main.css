@@ -112,7 +112,8 @@ svg { display: block; width: 20px; height: 20px; }
 }
 .sort-options button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); font-weight:700; }
 .sort-options button:hover { color:var(--accent); }
-.category { position: relative; }
+.filters { display:flex; gap:.5rem; }
+.category { position:relative; min-width:0; }
 .category select {
   appearance: none;
   min-height: 2.15rem;
@@ -130,7 +131,12 @@ svg { display: block; width: 20px; height: 20px; }
 .entry h3 { margin: .45rem 0 0; line-height: 1.35; font-size: clamp(1.13rem, 2.8vw, 1.48rem); letter-spacing: -.015em; }
 .entry p { margin: .47rem 0 0; color: var(--muted); }
 .entry a.entry-link:is(:hover, :focus-visible) h3, .row:hover { color: var(--accent); }
-.entry .tags { padding-bottom: 1.35rem; }
+.labels { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem 1rem; }
+.entry .labels { padding-bottom:1.35rem; }
+.attribution { display:flex; align-items:baseline; flex-wrap:wrap; gap:.12rem .5rem; font-size:.8rem; color:var(--muted); }
+.attribution a { white-space:nowrap; }
+.attribution a:hover, .attribution a[data-active="true"] { color:var(--accent); text-decoration:underline; text-underline-offset:.18rem; }
+.attribution a + a::before { content:"·"; margin-right:.5rem; color:var(--muted); }
 
 .tag-bar {
   display: flex;
@@ -175,7 +181,7 @@ svg { display: block; width: 20px; height: 20px; }
   color: var(--paper);
 }
 .tag[aria-pressed="true"] span, .tag[data-active="true"] span { opacity: .9; }
-.article-header .tags { margin-top: .85rem; }
+.article-header .labels { margin-top: .85rem; }
 .about-tags { margin-top: .85rem; }
 .empty-feed {
   padding-block: 2rem;
@@ -452,7 +458,12 @@ input[type="search"] { flex: 1; min-width: 0; padding: .5rem .25rem; border: 0; 
   #search svg, #theme svg { width: 17px; height: 17px; }
   .entry > a.entry-link { padding-block: 1.15rem; }
   .entry:has(.tags) > a.entry-link { padding-bottom: .6rem; }
-  .entry .tags { padding-bottom: 1.1rem; }
+  .entry .labels { padding-bottom:1.1rem; }
+  .toolbar { gap:0; }
+  .filters { display:grid; grid-template-columns:1fr 1fr; width:100%; padding-block:.6rem; }
+  .filters select { width:100%; }
+  .labels { flex-direction:column; align-items:flex-start; }
+  .attribution a + a::before { content:none; }
   .prose { font-size: 1rem; }
 }
 @media (max-width: 23rem) {

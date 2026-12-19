@@ -102,13 +102,25 @@
 - 保留英文的技术词**全篇拼写与大小写必须统一**（如 `Runtime`、`Sandbox`、`Memory`、`Harness`、`Session`、`Subagent`、`Eval`、`RL`、`rollout`、`microVM`、`V8 Isolate`、`OverlayFS`、`Core Scheduling`、`Worker`、`Prompt Caching`、`requests` / `limits`、`OOM`、`webhook`、`token`）。
 - 已有自然中文工程词的直接用中文（如 `资源超卖`、`容错`、`调度器`、`幂等`、`抽样误差`、`统计噪声`），数量用阿拉伯数字（如 `100 个文件`）。
 
-## 4. 分类与标签
+## 4. 分类、技术标签与文章来源
 
-- `category`：保持少数稳定大类（`Agent Infra`、`分布式系统`、`工程实践`）。
-- `tags`：字符串数组，**每篇固定 2–3 个**，优先复用已有标签，不与 `category` 重复，仅包含两类词：
-  1. **具体技术模块 / 子领域**：如 `Runtime`、`Sandbox`、`Memory`、`Context`、`Eval`、`RL`、`Multi-Agent`、`Monorepo`；
-  2. **技术来源 / 机构**：如 `Anthropic`、`DeepSeek`、`Cloudflare`、`OpenAI`、`Google`。
-- 禁止泛系统属性词（`容错`、`异步架构`、`高可用`、`性能优化`）与近义词堆叠（如同时写 `Eval` 与 `Benchmark`）。
+| 字段 | 如何选择 | 示例 |
+| --- | --- | --- |
+| `category` | 选一个最能概括文章所解决问题的领域。沿用 Agent Infra、分布式系统、工程实践。 | DSec 讨论 Agent 训练环境，归入 Agent Infra。 |
+| `tags` | 选择 1–3 个用于复习检索的技术主题，优先复用已有拼写。 | Codex 选 Context、Prompt Caching。 |
+| `sources` | 按文末原文链接列出所有署名机构，按首次出现顺序去重。一个机构贡献多篇原文也只记一次，数量不受标签上限限制。 | 工具调用选 Anthropic、Cloudflare。 |
+
+- **选主题。** 读者点这个标签后，会想从这篇找回什么？Sandbox 选型讨论执行边界，使用 `Sandbox` 和 `Runtime`。Firecracker 作为其中一个案例，留在正文供全文搜索。避免泛化属性词、同义标签堆叠和重复分类。机构名只放在 `sources`。
+- **核来源。** 以作者所属机构或原文署名为准。比如 AWS 的 Firecracker 论文收录在 USENIX，来源记 AWS。仅作补充的社区讨论、站内跳转和文中提到的产品不计入。单篇原文和同机构的多篇原文都填一个来源。多机构时逐项核对文末署名，元数据与列表的机构集合必须一致。
+- **维护。** 新增原文时复查三个字段。仅重分类、整理标签或更正来源机构时保留原有 `date` 和 `updated`。首页同一来源下每篇文章只计一次，可与分类和技术标签组合筛选。
+
+```json
+{
+  "category": "Agent Infra",
+  "tags": ["Sandbox", "Runtime"],
+  "sources": ["AWS", "Anthropic", "Cloudflare", "DeepSeek"]
+}
+```
 
 ## 5. 常用组件速查片段
 
@@ -160,6 +172,6 @@
 ### 检查清单
 
 - 草稿先在独立预览目录验证，定稿时核实日期，删除未使用的占位内容，移除 `"draft": true`。文件名用小写英文、数字与连字符。
-- 运行 [仓库检查命令](AGENTS.md)。脚本检查结构、原文格式、标签、链接和静态锚点。原文论据、对照基线和外链内容需人工核实。
+- 运行 [仓库检查命令](AGENTS.md)。脚本检查结构、原文格式、标签、来源机构、链接和静态锚点。原文论据、对照基线和外链内容需人工核实。
 - 桌面和手机分别查看目录、表格与图示，切换深浅主题。对新增卡片逐张点击，检查目标可见、翻页到底、无横向溢出。组件回归参考 Monorepo（4 张）、Codex（6 张）、DSec（8 张）。
 - 有交互时分别验证站内搜索、切换面板及浏览器查找。只加卡片时用 `node check-concepts-only.mjs 编辑前的文件 当前文件` 复核差异。已有定位标记或非标准排版若触发误报，逐项人工核对。
