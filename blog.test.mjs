@@ -38,6 +38,12 @@ test('only cards and anchors can be added in a scoped edit',t=>{
   put('before.html',source(body.replace(card,'').replace(' id="piper" class="concept-target"','')));
   const cmd=['check-concepts-only.mjs','before.html','posts/a.html'];
   run(cmd);
+  put('posts/a.html',source(body.replace('id="piper" class="concept-target"','class="concept-target" id="piper"')));
+  run(cmd);
+  put('before-existing.html',source(body.replace(card,'').replace('<p id="piper" class="concept-target">原文</p>','<figure class="diagram-box"><svg></svg></figure><h2 id="citc">工作区</h2>')));
+  const multiCard='<!-- concepts [{"term":"Piper","target":"piper","label":"图"},{"term":"CitC","target":"citc","label":"工作区"}] -->\n';
+  put('after-existing.html',source(body.replace(card,multiCard).replace('<p id="piper" class="concept-target">原文</p>','<figure id="piper" class="diagram-box concept-target"><svg></svg></figure><h2 id="citc" class="concept-target">工作区</h2>')));
+  run(['check-concepts-only.mjs','before-existing.html','after-existing.html']);
   put('posts/a.html',source(body.replace('背景','')));
   run(cmd,/changes outside/);
 });
