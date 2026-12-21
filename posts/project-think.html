@@ -36,7 +36,7 @@ await this.runFiber("research", async (ctx) =&gt; {
 });
 // 重启触发 onFiberRecovered(ctx)，从 ctx.snapshot 读回进度继续执行</code></pre>
 <blockquote>安全模型从「给整机再封堵」，反转成「默认零网络权限（<code>globalOutbound: null</code>），再通过 binding 逐项授权」。</blockquote>
-<p id="project-dynamic" class="concept-target">执行侧沿下图五级阶梯按需升级，各模块既可单独拼装，也可继承 <code>Think</code> 开箱使用：</p>
+<p>执行侧沿下图五级阶梯按需升级，各模块既可单独拼装，也可继承 <code>Think</code> 开箱使用：</p>
 <figure class="diagram-box concept-target" id="project-r2">
 <svg class="diagram" viewBox="0 0 680 278" role="img" aria-label="Project Think 架构图：Durable Objects 持久化状态底座与 Tier 0 到 Tier 4 五级执行阶梯">
   <defs>
@@ -113,7 +113,7 @@ await this.runFiber("research", async (ctx) =&gt; {
 <p>切换场景，看 Project Think 如何落地。</p>
 <div class="demo" id="think-demo">
   <button type="button" aria-pressed="true">扫描 100 个文件</button><button type="button" aria-pressed="false">长任务重启与等待</button><button type="button" aria-pressed="false">运行时自写工具</button>
-  <div class="demo-panel" aria-live="polite"><p>模型不再往返调用 100 次工具，而是写一段 JS 交由 Dynamic Worker 一次性过滤。Cloudflare API MCP 借此只暴露 <code>search()</code> 与 <code>execute()</code>，将工具定义从约 117 万 token 压到约 1,000 token。</p></div>
+  <div class="demo-panel" aria-live="polite"><p id="project-dynamic" class="concept-target">模型不再往返调用 100 次工具，而是写一段 JS 交由 Dynamic Worker 一次性过滤。Cloudflare API MCP 借此只暴露 <code>search()</code> 与 <code>execute()</code>，将工具定义从约 117 万 token 压到约 1,000 token。</p></div>
   <div class="demo-panel" aria-live="polite" hidden><p>分钟级循环执行期间由 SDK 自动 <code>keepAlive</code> 防止被驱逐，遇发版或重启按退避策略触发恢复回调并从上次检查点续跑，已完成步骤不重复调用模型；小时级外部任务（CI、视频生成）则记录 job ID 后彻底休眠，等外部回调再唤醒。</p></div>
   <div class="demo-panel" aria-live="polite" hidden><p>缺少 GitHub 工具时，Agent 运行时写出声明最小权限（仅放行 <code>api.github.com</code> 与 Workspace 读写）的 TS 扩展，由 <code>ExtensionManager</code> 打包加载并持久化，无需发版即可立即调用，且可审计、可撤销。</p></div>
 </div>

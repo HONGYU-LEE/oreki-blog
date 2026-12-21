@@ -88,8 +88,8 @@
 <p>支撑高密度的两项底座改造：</p>
 <div class="cards">
   <div class="card">
-    <h3 id="dsec-erofs" class="concept-target">分层组合 + 3FS 按需加载</h3>
-    <p id="dsec-overlay" class="concept-target">把基础镜像、workspace、toolkit 拆成独立版本的只读 EROFS 层，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
+    <h3>分层组合 + 3FS 按需加载</h3>
+    <p id="dsec-overlay" class="concept-target">把基础镜像、workspace、toolkit 拆成独立版本的<span id="dsec-erofs" class="concept-target">只读 EROFS 层</span>，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
   </div>
   <div class="card">
     <h3>高密度超卖：内存回收 + CPU 隔离</h3>
@@ -114,7 +114,7 @@
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>站内对照</strong>：对照 Cloudflare <a href="./project-think.html">Project Think</a>——DSec 专攻离线 RL 突发吞吐与反作弊，Think 专攻在线一对一长尾零闲置成本。</li>
+    <li><strong>站内对照</strong>：对照 Cloudflare <a href="./project-think.html">Project Think</a>——DSec 专攻离线 RL 突发吞吐与反作弊，Think 专攻在线一对一长尾零闲置成本；关于 DSec 四类后端如何落在隔离光谱上，另见 <a href="./agent-sandbox.html#dsec-backends">Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</a>。</li>
   </ul>
 </blockquote>
 <p>原文链接（2026-09）· <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a></p>

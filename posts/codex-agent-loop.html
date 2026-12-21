@@ -2,11 +2,11 @@
 {"title":"Codex：无状态 Agent Loop 的 Prompt 结构与前缀缓存","date":"2026-12-17","category":"Agent Infra","tags":["Context","Prompt Caching"],"sources":["OpenAI"],"description":"Codex 将新消息追加到 Prompt 末尾，缓存命中时可复用相同前缀的计算结果。"}
 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：长周期编码 Agent 动辄跑上百轮工具调用，在成本、延迟与零数据留存（ZDR）约束下很难依赖服务端持久化会话；OpenAI 借 Codex 系列首篇拆解覆盖 CLI / Cloud / IDE 的统一 Harness，并示范 Responses API 的无状态实践。</p>
+  <p><strong>背景</strong>：长周期编码 Agent 动辄跑上百轮工具调用，在成本、延迟与零数据留存（ZDR）约束下很难依赖服务端持久化会话；OpenAI 借 Codex 系列首篇拆解覆盖 CLI / Cloud / IDE 的<span id="codex-harness" class="concept-target">统一 Harness</span>，并示范 Responses API 的无状态实践。</p>
 </blockquote>
 <p>这篇文章的支点不是循环骨架，而是把无状态请求的 Prompt 设计成「前缀稳定、尾部只追加」的分层结构——其余所有工程手段，几乎都围绕在这套结构上守住 Prompt Cache Hit 展开。</p>
 <!-- concepts [
-  {"term": "Harness", "target": "codex-harness", "label": "请求结构"},
+  {"term": "Harness", "target": "codex-harness", "label": "统一框架"},
   {"term": "ZDR", "target": "codex-zdr", "label": "跨轮推理"},
   {"term": "Prompt Caching", "target": "codex-cache", "label": "命中条件"},
   {"term": "Append-only", "target": "codex-append", "label": "追加示例"},
@@ -15,7 +15,7 @@
 ] -->
 <h2>Prompt 分层结构与 Append-only 形态</h2>
 <p>消息按 <code>system &gt; developer &gt; user &gt; assistant</code> 权限分层，并按变动频率由低到高排布，使上一轮完整 Prompt 成为下一轮的精确前缀：</p>
-<figure class="diagram-box concept-target" id="codex-harness">
+<figure class="diagram-box">
 <svg class="diagram" viewBox="0 0 680 330" role="img" aria-label="Codex 无状态 Prompt 分层结构与缓存命中架构图：服务端前置区、会话初态、历史轮次只读命中前缀缓存，尾部只追加并在超限时压缩">
   <defs>
     <marker id="arr-cx" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">

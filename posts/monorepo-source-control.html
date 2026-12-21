@@ -6,7 +6,7 @@
 </blockquote>
 <p>过去十年，Monorepo 常被视作只有大厂才扛得动的重资产；但进入 Agent 时代，单仓正在从「组织协作方案」变成编码 Agent 的效率放大器——而伴随机器吞吐暴涨，Git 的底层假设也率先被击穿。</p>
 <!-- concepts [
-  {"term": "Piper", "target": "piper", "label": "跨项目提交"},
+  {"term": "Piper", "target": "piper", "label": "仓体规模"},
   {"term": "CitC", "target": "citc", "label": "工作区形态"},
   {"term": "Scion", "target": "scion", "label": "分级缓存"},
   {"term": "Changeset", "target": "changeset", "label": "存储与索引"}
@@ -16,7 +16,7 @@
   <div class="card">
     <h3>为什么选 Monorepo（Google 2016 实证）</h3>
     <p><strong>单版本规则（One-Version Rule）</strong>：全仓只维护一套依赖版本，彻底消除多仓菱形依赖冲突与跨团队发包对齐泥潭。</p>
-    <p id="piper" class="concept-target"><strong>原子跨项目重构</strong>：底层 API 变更与全仓调用方改写落在同一提交，配合 Rosie 按目录 <code>OWNERS</code> 分片批量推进大规模迁移。</p>
+    <p><strong>原子跨项目重构</strong>：底层 API 变更与全仓调用方改写落在同一提交，配合 Rosie 按目录 <code>OWNERS</code> 分片批量推进大规模迁移。</p>
     <p><strong>全仓可见与统一工具链</strong>：99%+ 代码默认可读可复用，构建图（Blaze）、评审与静态检查统一落在一棵树上，研发体验与质量标准不分裂。</p>
   </div>
   <div class="card">
@@ -114,7 +114,7 @@
 <table>
 <thead><tr><th>维度</th><th>Google Piper + CitC（2016）</th><th>Anthropic Scion（2026）</th></tr></thead>
 <tbody>
-<tr><td><strong>仓体规模</strong></td><td>20 亿行 / 900 万源文件 / 86 TB；峰值 80 万读 QPS（构建与测试机为主）</td><td>主干历史 ~100 GB、压缩工作副本 &gt;25 GB；不停机从 Git 镜像平滑迁移</td></tr>
+<tr id="piper" class="concept-target"><td><strong>仓体规模</strong></td><td>20 亿行 / 900 万源文件 / 86 TB；峰值 80 万读 QPS（构建与测试机为主）</td><td>主干历史 ~100 GB、压缩工作副本 &gt;25 GB；不停机从 Git 镜像平滑迁移</td></tr>
 <tr id="citc" class="concept-target"><td><strong>工作区形态</strong></td><td>CitC 云叠加 + Linux FUSE，平均本地仅存 &lt;10 个修改文件，未提交改动云端可见</td><td>工作区可选；<code>want-only</code> 稀疏与虚拟化拉取，CI 检出由分钟级降至秒级（省 25% CPU）</td></tr>
 <tr id="changeset" class="concept-target"><td><strong>存储与索引</strong></td><td>Bigtable / Spanner 跨 10 机房 Paxos 复制；单一线性主干历史</td><td>Changeset WAL（沿用 Meta Mononoke Bonsai）+ 递归 Derived Data；无锁写入、单行 Spanner CAS 改 <code>main</code></td></tr>
 <tr><td><strong>合入与质控</strong></td><td>Trunk-based + Critique / Tricorder 静态审查 + TAP 事后批测与自动回滚</td><td>合后 + 部署前自动测试（无全局锁队列）+ Antique 语义审批</td></tr>

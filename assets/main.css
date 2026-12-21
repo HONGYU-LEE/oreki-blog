@@ -490,7 +490,9 @@ input[type="search"] { flex: 1; min-width: 0; padding: .5rem .25rem; border: 0; 
 .prose .concept-target {scroll-margin-top:1.5rem}
 @media (prefers-reduced-motion: no-preference) {
   .prose .concept-target:target {animation:concept-locate 1.6s ease-out}
+  .prose :is(pre,code,blockquote,figure,.metric).concept-target:target {animation:concept-ring 1.6s ease-out}
   @keyframes concept-locate {0%,35% {background-color:var(--wash)} 100% {background-color:transparent}}
+  @keyframes concept-ring {0%,35% {box-shadow:0 0 0 2px var(--accent)} 100% {box-shadow:0 0 0 2px transparent}}
 }
 .prose .related-post {display:block;position:relative;padding:1rem 2.5rem 1rem 1.1rem;border-radius:.58rem;border:1px solid var(--line);background:var(--surface);text-decoration:none;margin-top:1rem;line-height:1.55}
 .prose .related-post small {display:block;font-size:.81rem;font-weight:600;color:var(--muted);margin-bottom:.28rem}

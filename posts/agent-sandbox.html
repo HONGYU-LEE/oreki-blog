@@ -1,9 +1,11 @@
 <!--
-{"title":"Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机","date":"2026-12-18","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["AWS","Anthropic","Cloudflare","DeepSeek"],"description":"从工具编排到仓库修复，先看代码需要哪些系统接口，再判断能否共享内核、哪些状态要跨轮次保留。"}
+{"title":"Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机","date":"2026-12-18","updated":"2026-12-21","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["AWS","Anthropic","Cloudflare","DeepSeek"],"description":"从工具编排到仓库修复，先看代码需要哪些系统接口，再判断能否共享内核、哪些状态要跨轮次保留。"}
 -->
-<blockquote class="context"><p><strong>背景</strong>：同一个 Agent 平台，既可能执行几行临时生成的 JavaScript，也可能接手一个代码仓库，甚至操作一台 Android 设备。</p></blockquote>
+<blockquote class="context">
+  <p><strong>背景</strong>：同一个 Agent 平台往往要承接脚本编排、代码仓库修复乃至移动端测试；本文综合 AWS、Anthropic、Cloudflare 与 DeepSeek 的生产实践，梳理按任务约束分级选型的思路。</p>
+</blockquote>
 
-<p>为几行脚本启动一台虚拟机，启动时间可能比执行时间还长。只给 Agent 一个脚本引擎，仓库里的编译器又跑不起来。<strong>满足任务需要的最小执行环境是什么？</strong></p>
+<p>为几行脚本启动一台虚拟机，启动时间可能比执行时间还长；只给 Agent 一个脚本引擎，仓库里的编译器又跑不起来。<strong>满足任务需要的最小执行环境是什么？</strong></p>
 
 <!-- concepts [
   {"term": "V8 Isolate", "target": "sb-isolate", "label": "工具编排"},
@@ -17,21 +19,21 @@
 <p>这六种机制可以叠加。一个容器可以独占一台虚拟机，也可以和其他容器共享同一台虚拟机。要判断哪种组合合适，先看代码执行时会用到什么。</p>
 
 <h2>任务需要哪些系统能力？</h2>
-<p class="concept-target" id="sb-isolate"><strong>编排工具调用。</strong>以<a href="./agent-tool-use.html">查询差旅超支</a>为例，Agent 只需拉取明细、按人求和、对照限额。在 Cloudflare 上，父 Worker 可以把这段逻辑交给 Dynamic Worker，几毫秒就能启动一个 V8 Isolate。父 Worker 可以关闭子 Worker 的直接出网权限，只提供查询明细和预算的 RPC 接口，把业务凭证留在自己一侧。</p>
-<p class="concept-target" id="sb-process"><strong>修改本地仓库。</strong>修复编译错误得读写项目文件、启动编译器和测试进程。本机已有整套工具链，Claude Code 开启 Sandbox 后，用 Linux 的 bubblewrap 或 macOS 的 Seatbelt 限制 Bash 及其子进程的写入范围，网络访问则交给代理控制。</p>
-<p class="concept-target" id="sb-fullvm"><strong>操作桌面或移动应用。</strong>如果要验证 Android 应用切到后台再恢复时的行为，测试对象已经包括系统本身。此时应优先保证系统版本、设备和图形接口能复现目标行为，完整 VM 多出来的设备支持就有了用处。</p>
-<p>再看修复编译错误的例子。把同一个仓库从开发者的电脑搬到云端，编译器和测试命令都没变，执行机器上却多了其他租户的代码。</p>
+<p class="concept-target" id="sb-isolate"><strong>编排工具调用。</strong>以<a href="./agent-tool-use.html">查询差旅超支</a>为例，Agent 只需拉取明细、按人求和、对照限额。在 Cloudflare 上，父 Worker 可以把这段 JS 逻辑交给 Dynamic Worker，几毫秒内拉起一个 V8 Isolate，关闭子 Worker 的直接出网权限，只暴露查询明细和预算的 RPC 接口，把业务凭证留在父侧。</p>
+<p class="concept-target" id="sb-process"><strong>修改本地仓库。</strong>修复编译错误得读写项目文件、启动编译器和测试进程。本机已有整套工具链，Claude Code 开启 Sandbox 后用 Linux 的 bubblewrap 或 macOS 的 Seatbelt 限制 Bash 及其子进程的写入范围，网络访问交由代理控制。</p>
+<p class="concept-target" id="sb-fullvm"><strong>操作完整系统，或面对无法审计命令的本地任务。</strong>验证 Android 应用切到后台再恢复时的行为，测试对象本身就包括操作系统与图形设备，需要完整 VM 复现目标环境。同样，面对无法读懂 bash 命令的非开发用户，Anthropic 的 Claude Cowork 也改用本地封闭 VM，靠独立内核与目录挂载模式收紧本机风险。</p>
+<p>再看修复编译错误的例子。把同一个仓库从开发者的电脑搬到云端，编译器和测试命令都没变，执行机器上却多了其他租户的不可信代码。</p>
 
 <h2>同样跑 Linux，租户能否共享内核？</h2>
-<p class="concept-target" id="sb-container"><strong>隔开工作区。</strong>两个团队用不同版本的编译器，平台可以给每次构建分配一个普通 Linux 容器，各用各的工具链和可写层。但两个进程调用 <code>read()</code> 时，请求仍进入同一个内核。如果这个内核崩溃，两边的构建都会中断。</p>
-<p class="concept-target" id="sb-gvisor"><strong>限制对宿主内核的直接访问。</strong>执行来源不可信的代码时，平台可能还希望减少应用能直接调用的宿主内核接口。claude.ai 使用临时的 gVisor 容器，由用户态内核 Sentry 接管系统调用，再按需向宿主发起受限请求。代价是部分接口的兼容性和 I/O 性能需要单独验证。</p>
-<p class="concept-target" id="sb-microvm"><strong>隔开内核故障。</strong>如果要求一个租户的 Linux 内核崩溃时，另一个租户仍能继续构建，就可以给双方各分配一台 microVM。以 Firecracker 为例，<code>read()</code> 命中页缓存时，各自的客户机内核就能处理。只有需要读盘时，请求才会经过下图的虚拟块设备。</p>
+<p class="concept-target" id="sb-container"><strong>隔开工作区与工具链。</strong>两个团队用不同版本的编译器，平台可以给每次构建分配普通 Linux 容器，各用各的文件系统、进程视图和资源配额。但两边进程调用 <code>read()</code> 时，请求仍直接进入同一个宿主 Linux 内核——内核崩溃或内核提权漏洞都可能波及同机其他租户。</p>
+<p class="concept-target" id="sb-gvisor"><strong>拦截系统调用，收缩宿主内核暴露面。</strong>执行不可信代码时，平台往往希望减少应用能直接触达的宿主内核接口。claude.ai 使用临时的 gVisor 容器，由用户态内核 Sentry 接管大部分 Linux 系统调用，再按需向宿主发起受限请求。</p>
+<p class="concept-target" id="sb-microvm"><strong>用硬件虚拟化隔开内核安全与故障边界。</strong>当平台要求不可信租户之间连内核漏洞利用与内核崩溃都彻底隔离时，就需要为每个实例分配独立的客户机 Linux 内核。以 <strong>AWS Firecracker</strong> 为例，它沿用 KVM，用约 5 万行 Rust 实现精简虚拟机监控器（VMM）替代 QEMU，只模拟块设备、网卡、vsock 等少量虚拟硬件——<strong>microVM 精简的是设备模型与启动路径，客户机仍跑标准 Linux，无需换成微内核</strong>。命中页缓存时 <code>read()</code> 直接由客户机内核返回，真正读盘才经由下图穿过虚拟块设备。</p>
 
 <figure class="diagram-box">
-  <svg class="diagram" viewBox="0 0 680 252" role="img" aria-label="两台 Firecracker microVM 各有应用、Linux 客户机内核和对应的 VMM 进程。磁盘读取经 virtio 块设备到达共享的宿主 Linux，KVM 提供硬件虚拟化支持。">
+  <svg class="diagram" viewBox="0 0 680 252" role="img" aria-label="以 Firecracker 为例的 microVM 读盘路径：两台 microVM 各有应用、独立 Linux 客户机内核和对应 VMM 进程；磁盘读取经 KVM 陷入交由 VMM 通过 virtio-blk 转发至宿主存储驱动。">
     <style>
-      @media (max-width: 640px) {
-        #fc-read text { transform-box: fill-box; transform-origin: center; transform: scale(1.75); }
+      @media (max-width: 460px) {
+        #fc-read text { transform-box: fill-box; transform-origin: center; transform: scale(1.32); }
         #fc-read text.io-label { transform-origin: left center; }
       }
     </style>
@@ -65,11 +67,25 @@
       </g>
     </g>
   </svg>
-  <figcaption>读盘路径中，两台 microVM 各有自己的内核和 VMM 进程，底层仍共享宿主的物理设备驱动。KVM 提供硬件虚拟化支持。</figcaption>
+  <figcaption>以 Firecracker 为例的读盘路径：命中页缓存时直接由各自客户机内核返回；真正读盘时经 KVM 陷入并交由对应 VMM 进程通过 virtio-blk 转发给宿主存储驱动。</figcaption>
 </figure>
 
-<p>AWS 为 Lambda 和 Fargate 开发 Firecracker 时，沿用 KVM，自行实现精简的虚拟机监控器（VMM），只模拟块设备、网卡等少量设备。<strong>microVM 精简的是虚拟硬件和启动路径，客户机仍能运行 Linux，无需换成微内核。</strong></p>
-<p>不过，同一次仓库修复可能跑十轮测试。启动一次 microVM 和启动十次，付出的成本相差很大。能否复用同一个环境，取决于两轮测试之间要留下什么。</p>
+<h2>六种 Sandbox 的原理、区别与常见产品</h2>
+<p>把前面按场景引出的六种机制拉平对照，可以看出隔离原理、部署约束与常见落地的清晰边界：</p>
+<table>
+  <thead><tr><th>Sandbox 类型</th><th>隔离原理</th><th>核心区别与部署约束</th><th>常见实现与产品</th></tr></thead>
+  <tbody>
+    <tr><td><strong>V8 Isolate</strong></td><td>同进程独立 JS 堆，关闭默认出网，仅经运行时 RPC 绑定访问外部</td><td>毫秒级冷启、MB 级内存；仅限 JS / Wasm 生态，无法跑任意二进制与编译器</td><td>Cloudflare Dynamic Workers（Code Mode）、Deno Deploy</td></tr>
+    <tr><td><strong>进程级隔离</strong></td><td>OS 策略（bubblewrap / Landlock + seccomp / Seatbelt）限制子进程路径与出网代理</td><td>几乎零虚拟化开销、直接复用本机工具链；共享本机内核，跨 OS 策略细节有差异</td><td>Claude Code（本地模式）、OpenAI Codex CLI</td></tr>
+    <tr><td><strong>Linux 容器</strong></td><td>namespaces 隔离进程/挂载/网络视图 + cgroups 限制配额，共用宿主内核</td><td>镜像生态最成熟、单机密度高；无法隔绝宿主内核崩溃与内核提权漏洞</td><td>Docker / containerd（<code>runc</code>）、Kubernetes Pod、DSec Container（套外层 VM）</td></tr>
+    <tr><td><strong>gVisor</strong></td><td>用户态内核 Sentry 拦截并实现大部分 Linux syscall，仅按需向宿主发起受限调用</td><td><strong>不依赖 KVM</strong>，可直接跑在普通云主机与 K8s 上且支持 GPU；高频小文件 I/O 开销高，需测 syscall 兼容性</td><td>Google gVisor（<code>runsc</code>）、claude.ai、Modal Sandboxes</td></tr>
+    <tr><td><strong>microVM</strong></td><td>KVM 硬件虚拟化 + 独立客户机 Linux 内核，极简 VMM 只模拟少量 virtio 设备</td><td>Firecracker NSDI'20 口径冷启 &lt;125 ms、VMM 内存开销 &lt;5 MiB；通常需 <code>/dev/kvm</code>（裸金属或嵌套虚拟化），缺图形外设</td><td>AWS Firecracker（Lambda / Fargate）、Fly.io Machines、E2B、DSec microVM、Cloud Hypervisor</td></tr>
+    <tr><td><strong>完整虚拟机</strong></td><td>独立内核 + 完整虚拟硬件模型（PCI、图形、固件等），可运行任意目标操作系统</td><td>兼容 Android / Windows / 桌面 GUI 且与宿主彻底解耦；启动最慢、常驻内存与磁盘开销最高</td><td>QEMU / KVM（DSec Full VM）、Claude Cowork VM（Apple Virtualization / HCS / QEMU）</td></tr>
+  </tbody>
+</table>
+<blockquote>执行隔离只兜住进程与内核边界，不自动阻断数据外泄——Anthropic 在多产品安全复盘中指出，即使 gVisor 或 VM 零逃逸，只要出网白名单放行了第三方接口（如 <code>api.anthropic.com</code>），恶意载荷仍可能借合法出口传出文件；生产 Sandbox 必须叠加出网控制与凭证隔离。</blockquote>
+
+<p>选定隔离机制之后，还有一条正交维度：同一次仓库修复可能跑十轮测试，启动一次 microVM 和启动十次付出的成本相差很大。能否复用同一个环境，取决于两轮测试之间要留下什么。</p>
 
 <h2>环境该保留一次调用，还是整个任务？</h2>
 <p><strong>如果现在清空工作区，下一轮只靠输入参数还能继续吗？</strong></p>
@@ -98,8 +114,9 @@
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><a href="https://fly.io/blog/docker-without-docker/">Fly.io 的生产实践</a>把 OCI 镜像还原成文件系统，再交给 Firecracker 启动。镜像格式和运行时隔离可以独立选择。</li>
-    <li><a href="https://gvisor.dev/docs/architecture_guide/performance/">gVisor 性能指南</a>区分了普通内存访问与经过 Sentry 的系统调用。评估仓库构建任务时，值得单独测一次大量小文件访问。</li>
+    <li><strong>镜像与运行时解耦</strong>：<a href="https://fly.io/blog/docker-without-docker/">Fly.io 的生产实践</a>把 OCI 镜像还原成文件系统，再交给 Firecracker 启动；镜像格式和运行时隔离可以独立选择。</li>
+    <li><strong>gVisor I/O 实测口径</strong>：<a href="https://gvisor.dev/docs/architecture_guide/performance/">gVisor 性能指南</a>区分了普通内存访问与经过 Sentry 的系统调用；官方基线测于开销最高的 ptrace 平台，评估仓库构建时建议在当前默认的 Systrap + Directfs 上单独实测大量小文件访问。</li>
+    <li><strong>站内对照</strong>：Cloudflare 如何把 V8 Isolate 到完整 Sandbox 串成五级按需升级阶梯，见 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a>。</li>
   </ul>
 </blockquote>
 <div class="sources">
