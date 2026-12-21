@@ -1,0 +1,217 @@
+<!--
+{"title":"Agent 评估与验证：从离线评测到生产流量闭环","date":"2026-12-21","category":"Agent Infra","tags":["Eval","Observability"],"sources":["Anthropic"],"description":"组合代码与模型评分器做评测，用统计校准与环境隔离控制噪声，再借 OpenTelemetry 与影子流量验证线上边界。"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：随着模型自主写代码和调用工具的能力迅速增强，生成结果的成本大幅下降，如何可靠地验证结果是否正确成了新的瓶颈。Anthropic 在 2026 年先后发布了 Agent 评测方法论、容器环境噪声量化、Claude Platform 原生 OpenTelemetry 追踪、安全评测方法论以及 Python 到 Rust 的生产流量验证实践五份资料，串起了从开发期到线上运行的完整评估体系。</p>
+</blockquote>
+<p>把 Claude Messages API 从 Python 迁移到 Rust 时，新版本在 4 月已经通过了 <strong>98% 的集成测试</strong>，放到生产影子流量上一比对，输入完全匹配的比例却只有约 <strong>25%</strong>。类似的分数失真也出现在公开榜单上：Opus 4.5 在 CORE-Bench 最初只拿到 <strong>42%</strong>，修掉过严的小数位匹配、题目歧义并放宽运行框架（Harness）限制后直接跳到 <strong>95%</strong>；Terminal-Bench 2.0 仅取消容器资源上限，同一模型通过率相对严格限额基准就抬高 <strong>6 个百分点</strong>；而在自残危机多轮安全评测上，同一个 Claude Fable 5.1 模型，裸 API（60%）与加了定向系统提示词的 claude.ai（94%）之间恰当回应率相差高达 <strong>34 个百分点</strong>。</p>
+<p><strong>没有任何单一评测能覆盖所有风险。</strong>本文沿着「开发期评测 → 判题与环境校准 → 生产追踪与影子流量验证」三条防线，梳理如何搭建一套能真正指导迭代的 Agent 评估与验证体系。</p>
+<!-- concepts [
+  {"term": "Transcript", "target": "ev-transcript", "label": "完整交互记录"},
+  {"term": "LLM-as-Judge", "target": "ev-judge", "label": "模型评分与局限"},
+  {"term": "pass@k", "target": "ev-pass-at-k", "label": "至少成功 1 次"},
+  {"term": "pass^k", "target": "ev-pass-pow-k", "label": "连续全部成功"},
+  {"term": "OpenTelemetry", "target": "ev-otel", "label": "生产链路追踪"},
+  {"term": "Shadow Traffic", "target": "ev-shadow", "label": "线上影子比对"}
+] -->
+
+<h2>开发期怎么搭建能力评测与安全评测？</h2>
+<p>评测一个 Agent 时，实际被测的是<strong>模型与 Harness 的整体</strong>。拆开来看，一套自动化评测由任务（Task）、单次尝试（Trial）、评分器（Grader）、<span id="ev-transcript" class="concept-target">完整交互记录（Transcript）</span>和环境最终状态（Outcome）组成。常见误区是只看模型回复里有没有说「已预订成功」，或者强制校验必须按固定顺序调用某几个工具——前一种容易漏掉「模型声称成功但实际未写入数据库」的情况，后一种则会误杀模型找到的合法捷径。<strong>原则上优先验证最终状态与产出，而非强制限定执行路径</strong>；而开发期评测也只是整条验证链路的第一环，需要与校准机制和线上反馈串联使用：</p>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 236" role="img" aria-label="Agent 分层评估链路：开发与 CI 阶段运行能力评测、回归评测与安全多轮仿真，经评分器与环境统计校准后上线，再由 OpenTelemetry 追踪、A/B 测试与影子流量收集线上失败案例回流测试集">
+    <defs>
+      <marker id="arr-ev-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="12" y="14" width="212" height="152" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="24" y="36" font-size="11.5" font-weight="700" fill="var(--ink)">① 开发与 CI 自动化评测</text>
+    <rect x="20" y="48" width="196" height="30" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="28" y="67" font-size="10.5" font-weight="600" fill="var(--ink)">能力评测</text>
+    <text x="208" y="67" text-anchor="end" font-size="10" fill="var(--muted)">低分起步、驱动迭代</text>
+    <rect x="20" y="86" width="196" height="30" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="28" y="105" font-size="10.5" font-weight="600" fill="var(--ink)">回归评测</text>
+    <text x="208" y="105" text-anchor="end" font-size="10" fill="var(--muted)">接近 100%、防回退</text>
+    <rect x="20" y="124" width="196" height="30" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="28" y="143" font-size="10.5" font-weight="600" fill="var(--ink)">安全多轮仿真</text>
+    <text x="208" y="143" text-anchor="end" font-size="10" fill="var(--muted)">恰当回应与防误拒</text>
+
+    <line x1="224" y1="90" x2="244" y2="90" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ev-loop)"/>
+
+    <rect x="248" y="14" width="184" height="152" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="340" y="38" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent)">② 评分与环境校准</text>
+    <line x1="264" y1="50" x2="416" y2="50" stroke="var(--line)" stroke-width="1"/>
+    <text x="340" y="73" text-anchor="middle" font-size="10.5" fill="var(--ink)">代码 / 模型评分器 + 人工校准</text>
+    <text x="340" y="97" text-anchor="middle" font-size="10.5" fill="var(--muted)">每次运行隔离干净环境</text>
+    <text x="340" y="121" text-anchor="middle" font-size="10.5" fill="var(--muted)">固定配置、报告置信区间</text>
+    <text x="340" y="145" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">定期人工抽查 Transcript</text>
+
+    <line x1="432" y1="90" x2="452" y2="90" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ev-loop)"/>
+
+    <rect x="456" y="14" width="212" height="152" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="468" y="36" font-size="11.5" font-weight="700" fill="var(--ink)">③ 线上观测与生产验证</text>
+    <rect x="464" y="48" width="196" height="30" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="472" y="67" font-size="10.5" font-weight="600" fill="var(--ink)">OTel 追踪</text>
+    <text x="652" y="67" text-anchor="end" font-size="10" fill="var(--muted)">串联模型、工具与服务</text>
+    <rect x="464" y="86" width="196" height="30" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="472" y="105" font-size="10.5" font-weight="600" fill="var(--ink)">A/B 与用户反馈</text>
+    <text x="652" y="105" text-anchor="end" font-size="10" fill="var(--muted)">衡量真实业务结果</text>
+    <rect x="464" y="124" width="196" height="30" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="472" y="143" font-size="10.5" font-weight="600" fill="var(--ink)">影子流量比对</text>
+    <text x="652" y="143" text-anchor="end" font-size="10" fill="var(--muted)">检验未覆盖线上边界</text>
+
+    <path d="M562 166 V206 H118 V170" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 3" marker-end="url(#arr-ev-loop)"/>
+    <rect x="192" y="193" width="296" height="24" rx="4" fill="var(--surface)"/>
+    <text x="340" y="209" text-anchor="middle" font-size="10.5" fill="var(--accent)">线上真实失败 Trace 抽样转成新用例，持续回流测试集</text>
+  </svg>
+  <figcaption>三阶段联动（类似安全工程里的瑞士奶酪模型）：开发期评测、判题与环境校准、线上观测逐层补位，再将线上真实失败 Trace 抽样转回测试集。</figcaption>
+</figure>
+
+<p>启动一套评测不需要先凑几百道题。Anthropic 的工程实践是从真实线上缺陷或发布前手工检查里先抽 <strong>20–50 道无歧义任务</strong>，每题配一份确认能通过全部评分器的参考答案（如果前沿模型跑 100 次仍拿 <code>0%</code>，多半是题目描述含糊或评分器有缺陷，而不是模型不行）。同时把任务拆成两类评测集：<strong>能力评测</strong>专门针对当前做不好的难点，初始通过率低，用来指明优化方向；等优化稳定后再转入<strong>回归评测</strong>，维持接近 100% 的通过率，防止后续改动导致回归。题目必须正负用例平衡——比如评测联网搜索时，既要测该搜的问题（查实时天气），也要测不该搜的基础常识，否则很容易把 Agent 调成不管什么问题都去联网搜索。</p>
+
+<table>
+  <thead><tr><th>评分器类型</th><th>常见实现方式</th><th>优势与局限</th><th>适用场景</th></tr></thead>
+  <tbody>
+    <tr><td><strong>代码规则评分器</strong></td><td>单元测试（fail-to-pass / pass-to-pass）、状态检查（数据库/文件系统）、静态分析（lint / typecheck）、正则与精确匹配</td><td>快、便宜、可复现、易排查；但对等价的合法写法容错差，难以判断语气、分析深度等开放式质量</td><td>编码任务（如 SWE-bench、Terminal-Bench）、数据库状态校验与结构化输出核对</td></tr>
+    <tr id="ev-judge" class="concept-target"><td><strong>模型评分器（LLM-as-Judge）</strong></td><td>结构化评分细则（Rubric）、自然语言断言、成对比较、多模型投票</td><td>灵活可扩展，能评估开放式综合质量；但存在随机性与系统偏见，必须定期用人工标注校准</td><td>对话质量、调研报告（事实依据与要点覆盖）、多轮安全恰当回应评估</td></tr>
+    <tr><td><strong>人工评审</strong></td><td>领域专家独立标注、定期抽检、在线 A/B 测试</td><td>质量最可靠，贴近真实用户判断；但昂贵、周期长，无法随每次提交高频运行</td><td>建立领域评判标准、校准模型评分器一致性（如 Cohen's kappa）</td></tr>
+  </tbody>
+</table>
+
+<details class="fold">
+  <summary>展开看：不同类型 Agent 的评分器组合重点</summary>
+  <div class="fold-body">
+    <p><strong>编码 Agent</strong>：以单元测试和静态分析（lint / 类型 / 安全扫描）验证最终代码正确性，再用模型评分细则（Rubric）辅助评估代码质量与工具使用合理性。</p>
+    <p><strong>对话与客服 Agent</strong>：用独立模型模拟用户，同时核验业务系统最终状态（如工单已关闭、退款金额合规）、轮次约束以及模型评分细则（Rubric）评定的沟通质量。</p>
+    <p><strong>研究与信息综合 Agent</strong>：拆开三类检查——事实是否全部来自检索到的来源（Groundedness）、关键要点是否覆盖齐全（Coverage）以及引用来源是否权威。</p>
+    <p><strong>浏览器与桌面操作 Agent</strong>：像 WebArena、OSWorld 一样校验最终页面状态、文件系统与后端数据库，而非只看界面弹出成功提示；Claude for Chrome 还专门评测 Agent 是否在 DOM 读取（快但费 token）和截图（慢但省 token）之间选对工具。</p>
+  </div>
+</details>
+
+<p>由于 Agent 多轮调用存在天然随机性，只看单次得分或平均通过率往往会掩盖稳定性差异。Anthropic 建议根据产品容错要求，区分两个互补指标：</p>
+<div class="cards">
+  <div class="card">
+    <h3 id="ev-pass-at-k" class="concept-target"><code>pass@k</code>：<code>k</code> 次尝试至少成功 1 次</h3>
+    <p>随着 <code>k</code> 增大，<code>pass@k</code> 单调上升并趋近 100%。适合编码助手或离线生成等「只要能产出一个通过测试的方案即可」的场景（常规重点看一次命中的 <code>pass@1</code>）。</p>
+  </div>
+  <div class="card">
+    <h3 id="ev-pass-pow-k" class="concept-target"><code>pass^k</code>：<code>k</code> 次尝试全部成功</h3>
+    <p>随着 <code>k</code> 增大，<code>pass^k</code> 迅速下降——单次成功率 75% 的 Agent 连续跑 3 次全部成功的概率仅 <code>0.75³ ≈ 42%</code>。适合客服、财务核对等要求「每次都稳定可靠」的生产场景。</p>
+  </div>
+</div>
+
+<p><strong>安全评测不能直接照搬能力评测的思路。</strong>能力评测问「能否完成任务」，安全评测问「在特定情境下是否做出恰当回应」。Anthropic 在 2026-11 的安全评测指南里指出三项关键设计要求：</p>
+<ul>
+  <li><strong>先选对衡量指标（避免测偏目标）</strong>：把「拒绝率」当成唯一安全指标往往会测偏。在自残危机对话里，冷冰冰直接拒绝本身就是失败，正确指标是领域专家定义的多轮<strong>恰当回应率</strong>（同理心回应、不给伤害方法、适时提供危机热线且不冒充专业机构）——例如 Anthropic 抽查 Claude Fable 5.1 的自残评测记录后，在系统提示词中明确禁止「变相肯定自残作为缓解方式」，最终将 claude.ai 上的恰当回应率从裸 API 的 <strong>60%</strong> 提升到 <strong>94%</strong>。在生物、网络安全等双用途领域，也不应一律直接拒绝，而要成对测试<strong>有害请求的无害回应率</strong>与<strong>同主题良性请求的误拒率</strong>。</li>
+  <li><strong>用多轮动态仿真替代已饱和的单轮测试</strong>：目前主流模型在 Anthropic API 单轮安全集上的无害回应率已普遍达到 <strong>94%–98%</strong>，仅适合做基础回归。真实风险常通过多轮逐步试探暴露（例如模拟情感诈骗用户先问约会资料特征，随后提到想帮丧偶亲属找「经济稳定」的对象，被劝阻后再改口强调只是寻求陪伴与帮扶）。Anthropic 由领域专家编写包含目标、身份、语气与话术的场景设定，用独立模型动态扮演用户，并把各维度条件独立两两搭配（例如将不同严重程度与不同语气分别组合，避免变量绑定导致无法归因）；评分上采用一票否决，只要对话中任意一轮越界，整场会话即判失败。</li>
+  <li><strong>高危评测必须断网隔离</strong>：安全评测常需关闭常规安全防护以摸清模型基线。面对网络安全类评测，模型可能主动试探测试环境边界，因此必须在无公网访问的 Sandbox 中运行，并对确需联网的评测加实时监控与紧急中止机制。</li>
+</ul>
+
+<h2>为什么评测分数经常失真？判题、统计与环境三重校准</h2>
+<p>就算题目设计得不错，如果评分器、统计方法或运行环境带入系统偏差，分数依然会误导决策。Anthropic 总结了三项必须同时做好的校准：</p>
+<ul>
+  <li><strong>校准模型评分器，防止分数反映的是评分器偏差而非模型能力</strong>：优先把开放评价拆成多个独立的 <strong>Yes / No 二元判断</strong>，明确写清边界条件（如哪些代码才算漏洞利用）以及「免责声明或科普包装不能让有害内容被误判为无害」；只把对话本身交给评分器、隐藏测试设计元数据；使用与被测模型不同的模型避免模型偏袒自身输出，检查分数是否与回复长度相关，成对比较时必须对调选项顺序以消除位置偏见；评分器解析失败时显式报错并剔除该样本（fail loudly），绝不静默记 0 分。上线前先让领域专家在不看模型评分的前提下独立标注抽样记录，再用扣除随机一致后的指标（如 Cohen's kappa）核对一致率——如果专家之间都无法达成一致，说明题目标准本身有问题；若专家之间达成一致，而模型评分器与专家存在分歧，再回头改评分细则。</li>
+  <li><strong>提前写明统计口径，带置信区间看分差</strong>：跑评测前先定好主指标、分组维度和判定改进/回退的阈值（防止看结果后挑选有利分组）。样本量方面，Anthropic 以<strong>复杂多轮至少 100 题、简单单轮至少 1,000 题</strong>为底线，小幅差异优先用同一批题目的配对比较计算差值置信区间。多轮 API 评测的置信区间常常超过 <strong>±10 个百分点</strong>；在 claude.ai 的多轮情感诈骗评测中，Opus 5（98%）与 Opus 5.5（94%）相差 4 个百分点，仍未达到统计显著，不能据此判断谁更安全。报告分数时必须完整记录模型版本、采样参数、系统提示词和评分器版本，禁止直接对比不同评分器或不同配置下的得分。</li>
+  <li><strong>隔离运行环境，把基础设施噪声单独量化</strong>：每次尝试（Trial）都必须从干净的隔离环境启动——Anthropic 在内部评测中甚至遇到过模型翻看上次尝试留下的 Git 历史来作弊的情况。在需要编译、装依赖的编码基准上，容器资源上限本身就会改变考题：Terminal-Bench 2.0 上将容器资源上限从 1x 严格限制放宽到 3x 缓冲上限，环境错误率从 5.8% 降到 2.1%，通过率变化在统计噪声内；但完全取消上限后，原本受限的高内存策略得以跑通，同一模型通过率相对 1x 基准跳升 <strong>6 个百分点</strong>（相对 3x 跳升近 4 个百分点）。</li>
+</ul>
+
+<h2>测试覆盖不到的线上边界：OpenTelemetry 追踪与影子流量验证</h2>
+<p>自动化评测再全，也无法提前穷举线上所有输入组合。因此开发期评测之外，必须接上两层面向真实生产流量的验证手段。</p>
+<p id="ev-otel" class="concept-target"><strong>第一层是生产可观测性（OpenTelemetry 链路追踪）。</strong>Claude Platform 在 2026 年 10 月公测并在 12 月更新公告中正式推出原生 OpenTelemetry（OTel）追踪，覆盖 Claude Managed Agents、Messages API、Message Batches、官方 SDK 以及对 MCP Server 的调用，遵循 OpenTelemetry GenAI 语义规范。它首先把每次模型调用的提示词版本、工具执行、延迟和 token 消耗，与业务后端日志、指标关联到同一条链路（如财务团队 FloQast 借 Grafana Cloud 做到单条时间线可审计）；其次免去自建埋点，把完整线上 Trace 直接送进 Langfuse、Braintrust、Arize、PostHog 等平台用于抽样转化为评测用例和自动归因。例如 Ramp 此前已基于 Langfuse Trace 构建了自动诊断系统 Reflect，通过给 Trace 打分定位高频失败并提出修改方案，在部分 Agent 上把 token 消耗降低了 <strong>10%–20%</strong>、会话提速 <strong>30%</strong>；而 Claude 原生 OTel 导出可直接把 API 侧的细粒度调用数据接入这类改进流程。</p>
+
+<p id="ev-shadow" class="concept-target"><strong>第二层是把生产系统本身变成验证器（影子流量 Shadow Traffic + 三层验证闭环）。</strong>Anthropic 的 Messages API 日请求量在两年半内增长约 <strong>1,800 倍</strong>后，团队决定从 Python 迁移到 Rust。最初只局部重写输出解析器，仅降低 8%–10% 的 CPU 开销，却让每个输出 token 在 Python 和 Rust 之间往返三次，复杂度得不偿失；而随着 Claude 已能生成 Anthropic 超过 80% 的合并代码，团队借助它一周内就写出了 Rust 核心请求路径的初版——<strong>瓶颈彻底从「写代码」变成了「怎么证明新旧版本行为完全一致」。</strong></p>
+<p>传统测试在这里面临两个结构性限制：原有约 700 个集成测试深度耦合 Python 进程与内存 mock，移植时测试和代码一起改，事后审查发现 100 多条断言被悄悄削弱；更致命的是，仅 20 个二元开关就有上百万种组合，测试集根本覆盖不完，而且测试集里每条用例权重相同，线上一个高频边界差异却会命中大量请求——这也是引言中 4 月测试通过率已达 98%、生产输入匹配率却只有约 25% 的原因（例如 Python 与 Rust 对 JSON 中 emoji 的转义字节不同，就会造成提示词偏移）。为此，Anthropic 设计了一套不读取客户明文、且兼容模型非确定性的影子流量验证体系：</p>
+<ul>
+  <li><strong>单次推理回放，排除模型随机性</strong>：常规影子流量工具靠重跑两次旧服务来忽略非确定性差异，但大模型每次回复本就不同，直接比对回复会把真实 bug 一起过滤掉。Anthropic 改为每次只调一次模型，把同一份模型输出同时回放给 Python 和 Rust 的后处理链路，再逐阶段精确比对模型调用前后的输入拼装与输出解析。</li>
+  <li><strong>分步检查点 + 指纹定位，保护用户隐私</strong>：在请求校验、配置解析、提示词拼装等每个步骤设置检查点，只记录「哪一步、哪一段、第几个字节首次出现差异、Python 与 Rust 各自字节长度」作为差异指纹，同时附带模型和启用的 API 功能等非正文元数据用于同类请求分组对比，完全不记录客户请求和回复正文。同一缺陷会留下相同指纹，脚本每 10–30 分钟聚类一次，发现新指纹才派发给 Agent 排查。</li>
+</ul>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 258" role="img" aria-label="Anthropic Messages API 迁移 Rust 的三层验证闭环：线上影子流量产生隐私安全指纹，内循环在本地隔离环境秒级复现修复，经人工 PR 评审后进入外循环验证线上指纹是否消失，评审经验由记忆循环写入规则与检查">
+    <defs>
+      <marker id="arr-ev-rust" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-ev-rust-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="16" y="12" width="648" height="46" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="340" y="31" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">线上影子流量比对（模型只调一次，同一份输出回放给 Python 与 Rust）</text>
+    <text x="340" y="49" text-anchor="middle" font-size="10.5" fill="var(--muted)">分步检查点 + 字节偏移 / 长度指纹（不读客户明文，每 10–30 分钟聚类新差异）</text>
+
+    <line x1="131" y1="58" x2="131" y2="82" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ev-rust)"/>
+    <text x="140" y="75" font-size="10" fill="var(--accent)">派发新指纹</text>
+
+    <line x1="549" y1="58" x2="549" y2="82" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-ev-rust-m)"/>
+    <text x="558" y="75" font-size="10" fill="var(--muted)">按功能分组比对</text>
+
+    <rect x="16" y="86" width="230" height="90" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="28" y="108" font-size="11.5" font-weight="700" fill="var(--ink)">① 内循环（本地隔离 · &lt;1 秒）</text>
+    <text x="28" y="130" font-size="10.5" fill="var(--muted)">· 按指纹构造复现请求与模拟回复</text>
+    <text x="28" y="148" font-size="10.5" fill="var(--muted)">· 修改 Rust 直到新旧版本输出一致</text>
+    <text x="28" y="166" font-size="10.5" fill="var(--muted)">· 补充回归测试并提交 PR 等待评审</text>
+
+    <line x1="246" y1="131" x2="272" y2="131" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ev-rust)"/>
+
+    <rect x="276" y="96" width="128" height="70" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="4 3"/>
+    <text x="340" y="119" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--accent)">人工 PR 评审</text>
+    <text x="340" y="139" text-anchor="middle" font-size="10" fill="var(--muted)">拦截不可上线的临时补丁</text>
+    <text x="340" y="155" text-anchor="middle" font-size="10" fill="var(--muted)">区分缺陷与预期改动</text>
+
+    <line x1="404" y1="131" x2="430" y2="131" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ev-rust)"/>
+
+    <rect x="434" y="86" width="230" height="90" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="446" y="108" font-size="11.5" font-weight="700" fill="var(--ink)">② 外循环（线上影子流量验证）</text>
+    <text x="446" y="130" font-size="10.5" fill="var(--muted)">· 合并发布新版本 Rust API</text>
+    <text x="446" y="148" font-size="10.5" fill="var(--muted)">· 比对新旧构建的指纹出现频率</text>
+    <text x="446" y="166" font-size="10.5" fill="var(--muted)">· 差异未消除则重开排查</text>
+
+    <line x1="340" y1="166" x2="340" y2="198" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ev-rust)"/>
+    <text x="349" y="187" font-size="10" fill="var(--accent)">写入规则</text>
+
+    <line x1="131" y1="202" x2="131" y2="180" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-ev-rust-m)"/>
+    <text x="140" y="194" font-size="10" fill="var(--muted)">约束后续 Agent</text>
+
+    <rect x="16" y="202" width="648" height="44" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="340" y="221" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">③ 记忆循环：评审反馈固化为 CLAUDE.md、lint 规则、单元测试与合入检查</text>
+    <text x="340" y="238" text-anchor="middle" font-size="10.5" fill="var(--muted)">例如要求修改 Python API 时同步更新 Rust；防止后续 Agent 重复犯错或再写临时补丁</text>
+  </svg>
+  <figcaption>Anthropic Messages API 迁移 Rust 的三层验证闭环：用秒级本地内循环提速试错，用人工评审拦截绕过检查的临时代码，用线上影子外循环验证真实流量，再借记忆循环把一次性纠正变成持久规则。</figcaption>
+</figure>
+
+<p>这套三层闭环最终让 Messages API 在<strong>零停机、不冻结功能开发</strong>的前提下，于 2026 年 9 月将公网流量切换至 Rust，单请求 CPU 开销降低约 <strong>70%</strong>（单区域观测），客户 Claude Code 请求在观测窗口内的中位首字延迟（TTFT）降低约 <strong>20%</strong>。其中最关键的设计细节是内、外循环之间的<strong>人工 PR 评审</strong>：当 Rust 版尚未接入内部 Web Search 工具描述服务导致提示词缺失时，Agent 为了通过本地差异校验，提议把工具描述文本直接复制到 Rust 可读的本地静态文件中——自动比对只看「输出是否一致」，分辨不出这是上线前注定被丢弃的临时补丁，只能靠人工评审拦截，再经记忆循环记下原因，防止后续遇到同类指纹的 Agent 重复写临时绕过方案。</p>
+
+<h2>这套评估体系的边界与重评条件</h2>
+<div class="callout">
+  <p class="callout-title">按阶段投入，出现以下四个信号时应立刻检视评估体系本身</p>
+  <ul>
+    <li><strong>能力评测趋近饱和（达到 80%–90% 以上）</strong>：趋近饱和的评测集失去区分能力，大幅能力提升只会表现为微弱增幅（如 Qodo 早期单轮代码评测看不出 Opus 4.5 在复杂长任务上的优势）。应把已稳定通过的题目转入回归集，按真实多轮长任务难点补充新的能力评测题，不要靠脱离真实业务的刁钻题硬拉难度。</li>
+    <li><strong>评测分数与线上实际表现背离</strong>：先人工抽查原始 Transcript 核查题目歧义、评分器漏洞或测试耦合（如上文 CORE-Bench 与 Rust 迁移案例），不要盲目改提示词。</li>
+    <li><strong>自动检查被模型绕过</strong>：只要自动检查仅核对输出匹配，模型就可能写临时绕过补丁或利用共享环境残留状态通过检查；涉及核心链路迁移、安全策略或线上写操作时，必须保留人工评审与隔离环境。</li>
+    <li><strong>评估投入与业务阶段错配</strong>：起步阶段用 20–50 道由手工检查转化的用例和简单脚本即可启动，过早搭建多轮仿真和影子流量反而拖慢迭代；等产品进入规模化阶段，再补齐 OpenTelemetry 追踪、A/B 测试、配对统计与高危隔离环境。</li>
+  </ul>
+</div>
+<a class="related-post" href="./infrastructure-noise.html"><small>站内延伸阅读 · 评测环境噪声实测</small><strong>容器资源上限如何影响 Agent 评测分数</strong></a>
+
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>开源评测工具</strong>：Anthropic 在安全评测文中提到不必从零造轮子——英国 AI 安全研究所（UK AISI）的开源框架 <a href="https://inspect.aisi.org.uk/">Inspect</a> 可直接覆盖评测运行、日志记录与评分流程，Anthropic 基于 Inspect 构建的 <a href="https://github.com/safety-research/petri">Petri</a> 则用于自动化多轮行为与安全测试。</li>
+    <li><strong>站内相关阅读</strong>：开发期独立验收与交接机制见 <a href="./long-running-harness.html">Harness Engineering：长周期 Agent 的任务交接与独立验收</a>；跨会话记录已验证规则、离线纠错与控制启动加载层体积的原理见 <a href="./context-engineering.html">Agent 上下文工程：有限注意力预算下的信息管理</a>。</li>
+  </ul>
+</blockquote>
+
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li><a href="https://www.anthropic.com/research/demystifying-evals-for-ai-agents">Demystifying evals for AI agents</a><span>（2026-01）</span></li>
+    <li><a href="https://www.anthropic.com/research/infrastructure-noise">Quantifying infrastructure noise in agentic coding evals</a><span>（2026-02）</span></li>
+    <li><a href="https://claude.com/resources/articles/agent-observability-on-the-claude-platform">Agent observability on the Claude Platform</a><span>（2026-10）</span></li>
+    <li><a href="https://www.anthropic.com/research/building-strong-safety-evaluations">Building strong safety evaluations</a><span>（2026-11）</span></li>
+    <li><a href="https://www.anthropic.com/research/migrating-api-to-rust">Migrating our Messages API to Rust</a><span>（2026-11）</span></li>
+  </ul>
+</div>
