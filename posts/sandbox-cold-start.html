@@ -1,0 +1,204 @@
+<!--
+{"title":"Agent Sandbox 冷启动优化：从控制面调度到工作区预热","date":"2026-12-22","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["Vercel","Stripe","Cloudflare","E2B"],"description":"调度、网络、内存磁盘与工作区四层延迟：多租户靠快照懒加载压到亚秒级，巨型单仓用预热池将目标定在 10 秒内。"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：选定容器或 microVM 隔离边界之后，面向传统长驻服务的容器平台往往难以匹配 Agent 的按任务创建、短时运行与跨天休眠模式——等待调度、启动内核、拉取镜像和克隆仓库的耗时动辄数秒到数分钟。Vercel、Stripe、Cloudflare 与 E2B 在 2026 年公开的架构资料，分别对应多租户云端工作区与巨型企业单仓两类典型负载。</p>
+</blockquote>
+
+<p>在 ComputeSDK 同时启动 100 个 Sandbox 测突发并发首条命令可交互延迟（Burst TTI，Time to Interactive）的公开基准上，走全局控制面从零启动的旧版 Cloudflare Containers 中位（P50）耗时高达 <strong>4.049 s</strong>；重构调度与恢复链路后，中位延迟压到了 <strong>648 ms</strong>（提速 6.2×）。但把一台空虚拟机的启动时间压到亚秒级并不总能解决问题：面对 Stripe 内部体量庞大的代码仓库，真正耗去数分钟的是拉取 Git 仓库、预热 Bazel 与类型检查缓存以及启动代码生成服务——为此 Stripe 反而选择了维护后台 AWS EC2 预热池，将开发机交付目标控制在 <strong>10 秒内</strong>。</p>
+<p><strong>冷启动慢通常不是单一层的问题，而是控制面调度、实例与网络初始化、内存与磁盘载入、工作区准备四层延迟叠加的结果。</strong></p>
+
+<!-- concepts [
+  {"term": "Snapshot", "target": "scs-snapshot", "label": "跳过环境初始化"},
+  {"term": "userfaultfd", "target": "scs-uffd", "label": "内存按需缺页"},
+  {"term": "NBD", "target": "scs-nbd", "label": "写时复制磁盘"},
+  {"term": "Warm Pool", "target": "scs-warmpool", "label": "重型仓库预热"}
+] -->
+
+<h2>为什么快速启动一台空虚拟机，往往还不够快？</h2>
+<p>把一次从「Agent 发出创建请求」到「能在目标代码库里跑通测试」的冷启动拆开，延迟依次卡在四层关键路径上：</p>
+<ul>
+  <li><strong>控制面调度与镜像分发</strong>：传统容器编排需要全局控制面解析应用配置、检索集群容量并协调调度，调度到没有本地镜像缓存的节点时，还要现场拉取并解压镜像。</li>
+  <li><strong>虚拟机与网络初始化</strong>：从零引导客户机内核、在宿主机创建网络命名空间（netns）、<code>veth</code>/<code>tap</code> 网卡、NAT 与出口防火墙规则，再等客户机内的守护进程（guest agent）就绪。</li>
+  <li><strong>内存与根文件系统载入</strong>：哪怕跳过了内核引导、改从快照恢复，如果每次都把几百 MB 到数 GB 的内存文件与根文件系统完整载入宿主机内存或整盘复制，磁盘 I/O 与内存分配依然会拖慢首条命令。</li>
+  <li><strong>工作区与业务缓存准备</strong>：空 Linux 环境就绪后，克隆代码仓库、安装依赖、构建类型检查和编译缓存往往比启动虚拟机本身慢一到两个数量级，也是长周期任务休眠恢复后最容易重复浪费时间的环节。</li>
+</ul>
+<p>前三层决定「多快能跑第一条 shell 命令」，第四层决定「多快能真正修改代码和运行测试」。围绕这四层瓶颈，行业分化出两条代表路线：面向多租户与多样镜像的<strong>按需快照恢复</strong>（Cloudflare、E2B、Vercel），以及面向巨型标准化企业仓库的<strong>重型工作区预热池</strong>（Stripe）。</p>
+
+<h2>按需恢复怎么压到亚秒级？Cloudflare 与 E2B 的底座拆解</h2>
+<p>按需恢复的核心思路很明确：<strong>凡是能提前做完的工作不留到请求期，凡是尚未真正读取的数据不提前加载</strong>。Cloudflare 从控制面和运行时调度切入，E2B 则把 Firecracker 节点数据面的快照恢复做到了内核机制层。</p>
+
+<p><strong>Cloudflare Containers（2026-09 重构）：调度下沉到 Durable Object + 预热 VM + 文件系统快照。</strong>旧版 Cloudflare Containers 以应用为单位在部署期锁死镜像与资源规格，每次换工具链或规格都要新建部署，启动时也要绕行全局控制面。2026 年 9 月重构的 <code>durable_object</code> 调度策略直接把四步耗时移出了关键路径：</p>
+<ul>
+  <li><strong>请求期动态选型与本地亲和调度</strong>：每个容器实例绑定一个紧邻运行的 Cloudflare 有状态计算单元 Durable Object，镜像与实例规格改在请求期由代码传入（灰度发布、任务期间锁定版本、回滚都只需改几行代码）。调度以 Durable Object 所在宿主机为起点，先找本机再扩到同机房，并优先命中本地盘已有对应镜像或快照缓存的节点。</li>
+  <li><strong>恢复未分配的预热 VM</strong>：请求到达节点后不再从零启动新虚拟机，而是恢复一台预先初始化好但尚未分配的 VM，跳过重复的网络与文件系统初始化、批量合并重复操作，且不再等待首条命令不需要的后台服务。</li>
+  <li><strong>预分发通用系统镜像</strong>：平台提前将通用系统镜像（<code>cloudflare/debian-trixie</code>，预装 Debian Trixie Slim 与 Node.js 24 LTS）分发并解包到各节点，省去请求期镜像拉取与解包等待。</li>
+  <li id="scs-snapshot" class="concept-target"><strong>不可变文件系统快照（Snapshot）</strong>：公开测试中的原生快照能力（Durable Object 内通过 <code>snapshotContainer()</code> 调用）可把克隆仓库、装好依赖的工作区保存为不可变检查点——既支持跨天休眠恢复（空闲时停止容器不付 Linux 算力费，由 Durable Object 维持 WebSocket 会话与出网凭证注入），也支持评测或 RL 从同一基线分叉出多个隔离实例。</li>
+</ul>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 220" role="img" aria-label="Cloudflare Containers 新版调度与启动链路：请求到达有状态 Durable Object 后动态指定镜像与规格，就近调度到已有本地缓存的节点，恢复预热未分配 VM 并挂载预分发镜像或不可变文件系统快照，首条命令中位耗时从 4.049 秒降至 648 毫秒">
+    <defs>
+      <marker id="arr-scs-cf" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-scs-cf-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="12" y="18" width="144" height="104" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="84" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Durable Object</text>
+    <text x="84" y="60" text-anchor="middle" font-size="10.5" fill="var(--accent)">请求期代码决策</text>
+    <line x1="26" y1="71" x2="142" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="84" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">动态选镜像与规格</text>
+    <text x="84" y="108" text-anchor="middle" font-size="10.5" fill="var(--muted)">持有会话与凭证代理</text>
+
+    <line x1="156" y1="70" x2="180" y2="70" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-scs-cf)"/>
+
+    <rect x="184" y="18" width="148" height="104" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="258" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">就近与缓存亲和调度</text>
+    <text x="258" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">绕开全局控制面</text>
+    <line x1="198" y1="71" x2="318" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="258" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">本机优先 → 同机房</text>
+    <text x="258" y="108" text-anchor="middle" font-size="10.5" fill="var(--muted)">命中本地镜像 / 快照</text>
+
+    <line x1="332" y1="70" x2="356" y2="70" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-scs-cf)"/>
+
+    <rect x="360" y="18" width="152" height="104" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="436" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">恢复预热未分配 VM</text>
+    <text x="436" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">跳过从零引导内核</text>
+    <line x1="374" y1="71" x2="498" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="436" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">复用网络与文件系统</text>
+    <text x="436" y="108" text-anchor="middle" font-size="10.5" fill="var(--muted)">不等非必需后台服务</text>
+
+    <line x1="512" y1="70" x2="536" y2="70" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-scs-cf)"/>
+
+    <rect x="540" y="18" width="128" height="104" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
+    <text x="604" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">容器就绪执行</text>
+    <text x="604" y="60" text-anchor="middle" font-size="10.5" font-family="var(--mono)" fill="var(--accent)">P50: 648 ms</text>
+    <line x1="554" y1="71" x2="654" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="604" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">预分发系统镜像</text>
+    <text x="604" y="108" text-anchor="middle" font-size="10.5" fill="var(--muted)">或不可变工作区快照</text>
+
+    <line x1="604" y1="122" x2="604" y2="146" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-scs-cf-m)"/>
+    <line x1="84" y1="150" x2="84" y2="126" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-scs-cf-m)"/>
+
+    <rect x="12" y="150" width="656" height="54" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <text x="340" y="172" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">任务暂停：Durable Object 调用 snapshotContainer() 保存工作区并停机释放算力</text>
+    <text x="340" y="192" text-anchor="middle" font-size="10.5" fill="var(--muted)">下次唤醒直接从快照恢复，或从同一不可变检查点分叉多个隔离实例</text>
+  </svg>
+  <figcaption>Cloudflare Containers（durable_object 调度策略）启动链路：将配置决策与容量查找下沉到 Durable Object 就近节点，叠加预热 VM 与不可变快照压缩首条命令等待时间。</figcaption>
+</figure>
+
+<div class="metrics" aria-label="Cloudflare Containers 新调度链路实测表现">
+  <div class="metric"><strong>648 ms</strong><span>100 并发 P50（旧版 4.049 s，提速 6.2×）</span></div>
+  <div class="metric"><strong>910 ms</strong><span>100 并发 P95（旧版 5.839 s，提速 6.4×）</span></div>
+  <div class="metric"><strong>1.129 s</strong><span>100 并发 P99（旧版 6.717 s，提速 5.9×）</span></div>
+  <div class="metric"><strong>5.387 s</strong><span>单账号跨 6 区域突发创建 10 万容器</span></div>
+</div>
+
+<p><strong>E2B Runtime（<code>e2b-dev/runtime</code>）：Firecracker 快照恢复 + 内存缺页 + NBD 写时复制 + 网络槽位池。</strong>E2B 的核心设计很直接——<strong>创建 Sandbox 在内部本质上是恢复一份预先启动好的 VM 快照</strong>：模板本身包含内存文件（memfile）、磁盘与 VM 状态，仅无 memfile 的纯文件系统模板才会走冷启动。其单节点 Orchestrator 在数据面上串起了五项关键优化：</p>
+<ul>
+  <li id="scs-uffd" class="concept-target"><strong>内存按需缺页（<code>userfaultfd</code> / UFFD）</strong>：Firecracker 恢复快照时并不把整份 memfile 读入宿主机内存，而是注册用户态 <code>userfaultfd</code> 缺页处理器；只有客户机真正访问某个内存页时才从模板 memfile 读取，配合可选预取器提前加载已知热点页。</li>
+  <li id="scs-nbd" class="concept-target"><strong>只读模板 + 用户态 NBD 写时复制磁盘</strong>：模板根文件系统（rootfs）保持只读共享，每个 Sandbox 的写入落在独立写时复制（COW）缓存里，由进程内用户态 NBD（Network Block Device）服务挂载给 Firecracker；暂停时只导出脏块 diff，并支持通过 <code>deferred-rootfs-export</code> 把 diff 封装移出暂停关键路径。值得注意的是，内核 NBD 默认经 <code>netlink</code> 挂载会对整机加全局串行锁，高并发创建时容易成为瓶颈，因此 E2B 另外实现了 <code>nbd-attach-via-ioctl</code> 改用按设备加锁（代价是每挂载一个设备多驻留一个等待线程）。</li>
+  <li><strong>多级模板懒加载缓存</strong>：模板从对象存储按需拉取，优先命中节点本地盘或可选的共享 NFS 分块缓存；当新快照尚未上传到对象存储时，还能直接从生成它的节点 P2P 拉取。</li>
+  <li><strong>网络槽位预建与复用池</strong>：每个 Sandbox 需要独立的 netns、<code>veth</code> 对、<code>tap</code> 网卡、从 <code>/16</code> 地址段分配的唯一宿主侧映射 IP、NAT 以及基于 <code>nftables</code> 与 SNI/Host 检查的出口防火墙。E2B 在节点上默认预先建好 <strong>32 个新槽位</strong>并保留最多 <strong>100 个归还复用的槽位</strong>（支持按配置调至最高 1,024），在槽位充足时将创建网络栈的耗时移出热路径。</li>
+  <li><strong>就绪握手去轮询（<code>envd</code> + <code>vsock</code>）</strong>：API 用 best-of-K 策略（在抽样节点中选出 <code>max(CPU 负载, HugePage 池负载)</code> 最低的宿主机）选定节点；VM 恢复后，Orchestrator 优先走 Firecracker <code>vsock</code>（连接失败自动降级到槽位 IP 的 TCP）向客户机内的守护进程 <code>envd</code> 发单次带 <code>Expect: 100-continue</code> 的 <code>/init</code> 请求，待 <code>envd</code> 返回 <code>100 Continue</code> 确认就绪后再写入环境变量、访问令牌与在线 CPU 数（最终返回 <code>204</code>），避免旧版靠定时重试轮询浪费握手时间。</li>
+</ul>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 248" role="img" aria-label="E2B 单节点 Firecracker 快照恢复数据面链路：API 选定节点后，Orchestrator 从本地或对象存储懒加载模板，并行获取预建网络槽位、挂载用户态 NBD 写时复制根文件系统并注册 UFFD 内存缺页处理器，交由 Firecracker 恢复快照后通过 vsock 完成 envd 初始化">
+    <defs>
+      <marker id="arr-scs-e2b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="12" y="14" width="656" height="40" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="340" y="38" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">控制面 API：鉴权与模板解析 → best-of-K 选节点（CPU / HugePage 负载）→ gRPC Create</text>
+
+    <path d="M340 54 V66 M115 66 H565" fill="none" stroke="var(--accent)" stroke-width="1.5"/>
+    <line x1="115" y1="66" x2="115" y2="82" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-scs-e2b)"/>
+    <line x1="340" y1="66" x2="340" y2="82" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-scs-e2b)"/>
+    <line x1="565" y1="66" x2="565" y2="82" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-scs-e2b)"/>
+
+    <rect x="12" y="86" width="206" height="72" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+    <text x="115" y="109" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">网络槽位池</text>
+    <text x="115" y="129" text-anchor="middle" font-size="10.5" fill="var(--muted)">默认预建 32 / 复用 100 槽位</text>
+    <text x="115" y="147" text-anchor="middle" font-size="10.5" fill="var(--muted)">含 netns、tap 与出口防火墙</text>
+
+    <rect x="236" y="86" width="208" height="72" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+    <text x="340" y="109" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">COW 磁盘（用户态 NBD）</text>
+    <text x="340" y="129" text-anchor="middle" font-size="10.5" fill="var(--muted)">只读模板 rootfs + 实例写缓存</text>
+    <text x="340" y="147" text-anchor="middle" font-size="10.5" fill="var(--muted)">支持 ioctl 按设备加锁降低争用</text>
+
+    <rect x="462" y="86" width="206" height="72" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+    <text x="565" y="109" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">内存懒加载（UFFD）</text>
+    <text x="565" y="129" text-anchor="middle" font-size="10.5" fill="var(--muted)">恢复时不预载整份 memfile</text>
+    <text x="565" y="147" text-anchor="middle" font-size="10.5" fill="var(--muted)">缺页按需读取 + 热点预取器</text>
+
+    <line x1="115" y1="158" x2="115" y2="180" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-scs-e2b)"/>
+    <line x1="340" y1="158" x2="340" y2="180" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-scs-e2b)"/>
+    <line x1="565" y1="158" x2="565" y2="180" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-scs-e2b)"/>
+
+    <rect x="12" y="184" width="656" height="50" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+    <text x="340" y="205" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Firecracker microVM 恢复快照 → 经 vsock / TCP 发单次 /init（100-continue）→ envd 204 就绪</text>
+    <text x="340" y="224" text-anchor="middle" font-size="10.5" fill="var(--muted)">模板文件优先命中本地盘、共享 NFS 缓存或同集群节点 P2P 流，无需等完整镜像从对象存储下载</text>
+  </svg>
+  <figcaption>E2B Orchestrator 单节点快照恢复链路：把网络建栈、磁盘写时复制与内存读取分别靠槽位池、NBD 与 UFFD 移出启动热路径，仅注入运行期令牌与在线 CPU 数即可对外服务。</figcaption>
+</figure>
+
+<p><strong>Vercel Sandbox（2026-01 正式发布，GA）</strong>同样站在 Firecracker microVM 与快照路线上：它直接复用内部支撑<strong>日均超过 270 万次部署</strong>的 microVM 编排平台 Hive，面向 Agent 提供亚秒级初始化、按活跃 CPU 计费（Active CPU，等待模型输出或空闲时不计 CPU 费用）与工作区快照复用——例如 Roo Code 用快照把工作区从周一暂停保留到周四继续评审，或从同一可用状态分叉出两个并行分支尝试不同实现。需要说明的是，该文属于产品正式发布公告，主要呈现平台形态与计费模式，并未公开 Hive 底层调度与缺页加载细节。</p>
+
+<h2>重型企业仓库为什么反过来选预热池？Stripe 与四家方案对照</h2>
+<p id="scs-warmpool" class="concept-target">如果任务面对的是体量巨大的企业级内部代码库，按需恢复空容器甚至普通快照都会遇到另一层瓶颈：<strong>启动耗时主要不在虚拟化层，而在同步高频提交的巨型 Git 仓库、预热构建缓存和拉起语言服务。</strong>Stripe 的无人值守 Coding Agent（Minions，每周合并超 <strong>1,300 个</strong>纯 Agent 编写、人工评审的 PR）给出了截然不同的解法——直接复用人类工程师用的标准化 AWS EC2 <strong>Devbox 预热池（Warm Pool）</strong>。</p>
+<p>Stripe 不把无人值守 Agent 跑在开发者笔记本上（难以同时做到多任务并行、目录干净隔离，且容易接触到个人凭证），而是由后台提前创建并持续维护一批标准化的 EC2 开发机：在池内提前克隆巨型主干仓库并同步到最新 <code>master</code>、预热 Bazel 和类型检查缓存、拉起持续运行的代码生成服务。当工程师或 Minion 请求一台新 Devbox 时，平台的目标是在 <strong>10 秒内</strong>交付一台独立环境，交付后即可直接运行 REPL、单元测试、类型检查或本地 Web 服务；由于开发机本身与敏感生产环境和个人凭证隔离，Minion 可以在里面全权限执行命令，无需弹出人工确认提示，任务结束即可销毁替换。</p>
+
+<table>
+  <thead><tr><th>方案 / 平台</th><th>底层运行环境</th><th>跳过的核心瓶颈层</th><th>公开实测指标 / 规模</th><th>适用场景与主要代价</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Cloudflare Containers</strong></td><td>Durable Object 绑定的托管容器（预热 VM 承载）</td><td>全局控制面调度、从零引导 VM、拉取基础镜像、重复搭建工作区</td><td>100 并发 Burst TTI 中位 4.049 s → 648 ms（6.2×）；5.387 s 突发启动 10 万容器（6 区域）</td><td>多租户云端工作区、需休眠保状态与评测分叉；强绑定 Cloudflare Durable Objects 生态</td></tr>
+    <tr><td><strong>E2B Runtime</strong></td><td>Firecracker microVM + 节点 Orchestrator</td><td>内核冷启动、整份内存加载（UFFD）、整盘复制（NBD COW）、临时创建网络栈（槽位池）</td><td>架构文档未公开端到端启动压测；默认单节点预建 32 / 复用 100 网络槽位（可扩至 1,024）</td><td>通用多租户代码执行、自定义镜像模板与高频暂停/恢复；需自行运维裸金属 KVM 与快照存储链</td></tr>
+    <tr><td><strong>Vercel Sandbox</strong></td><td>Firecracker microVM（Hive 平台）</td><td>内核冷启动（Hive 编排）与重复环境初始化（Snapshot）</td><td>底层 Hive 支撑日均 270 万+ 次部署；亚秒级初始化（公告未披露内部细节）</td><td>短生命周期 Web 应用预览、按需并行分叉尝试，按 Active CPU 计费降低空闲成本；底层实现闭源托管</td></tr>
+    <tr><td><strong>Stripe Devboxes</strong></td><td>标准化 AWS EC2 实例池（Warm Pool）</td><td>巨型内部 Git 仓库拉取、Bazel / 类型检查缓存冷启动、常驻代码生成服务启动</td><td>目标 10 秒内交付开箱即用开发机；支撑每周 1,300+ 个无人值守 Minion PR</td><td>巨型标准化企业 Monorepo 与高频内部研发；需持续支付预热池空闲 EC2 费用并维护主干同步</td></tr>
+  </tbody>
+</table>
+
+<details class="fold">
+  <summary>展开看：快照恢复与预热池各自常见工程难点</summary>
+  <div class="fold-body">
+    <p><strong>快照恢复的「陈旧运行态」与 diff 链治理</strong>：内存快照会把暂停那一刻的时钟、访问令牌、网络状态一并冻结，恢复后必须通过控制通道重新注入——例如 E2B 在快照恢复后经 <code>/init</code> 重新推送环境变量、访问令牌、CA 证书与在线 CPU 数，并用 <code>PATCH /vsock</code> 重设快照不会保存的 <code>vsock</code> 限速。此外，反复暂停生成的增量 diff 链会拉长缺页与读盘链路，E2B 需要对本地缓存模板加引用计数固定（pin）防误淘汰，并在快照依赖仅存于本节点的父层时先执行父层折叠（fold）再上传。</p>
+    <p><strong>预热池的容量估算与缓存新鲜度维护</strong>：池容量偏小，遇到突发并发立刻退化成几分钟的冷启动；池容量偏大，闲置云主机账单会直接抵消收益。同时主干分支持续有新提交合入，池内机器必须周期性同步代码并刷新构建缓存，且在交付前做好残留状态隔离与超时回收。</p>
+  </div>
+</details>
+
+<h2>什么时候选快照懒加载，什么时候选预热池？</h2>
+<div class="callout">
+  <p class="callout-title">按镜像多样性、仓库体量与成本结构选路线，留意切换触发条件</p>
+  <ul>
+    <li><strong>多租户、镜像多样、存在长尾休眠 → 优先快照 + 懒加载</strong>：面向外部开发者的 Agent 平台或需要同一基线分叉数百份的评测/RL 任务，不可能为每种用户镜像长期维护预热池；应走 Cloudflare / E2B 路线，把通用基础层（预热裸 VM、网络槽位、只读基础镜像）池化，把业务差异层交给不可变快照与按需读取。<strong>重评信号</strong>：若平台上出现少数超高频标准化重仓且拉仓构建成为最大耗时项，可对热点仓库局部引入预热池。</li>
+    <li><strong>巨型标准化内部单仓、构建缓存极重且高频调用 → 优先预热池</strong>：像 Stripe 这样全公司围绕同一套巨型仓库与构建系统开发时，几百毫秒的 VM 启动省不掉主要耗时，直接复用人类开发机的预热池才能把真正耗时的 Git 同步与 Bazel 缓存移出等待路径，且高频调用足以摊平池内闲置成本。<strong>重评信号</strong>：当研发形态分化为大量独立仓库与异构镜像、预热池空闲账单快速放大时，应切回不可变快照与按需恢复。</li>
+    <li><strong>先测清各层耗时占比，再决定优化哪一层</strong>：如果瓶颈在 <code>git clone</code> 或 <code>npm install</code>，先做不可变工作区快照往往能省下数十秒，收益远高于把内核启动再压 100 毫秒；如果瓶颈在离线训练里上百 TB 级别的低复用镜像集，则应优先看按需分层文件系统（如 <a href="./dsec-sandbox.html">DSec</a> 的 EROFS + 3FS）。</li>
+    <li><strong>快速启动必须搭配「空闲释放算力」才能降本</strong>：Agent 单轮思考常有数秒到数十秒等待，长周期任务更可能跨天暂停。只有把会话控制器与计算工作区拆开（如 Cloudflare 用 Durable Object 维持会话、停止闲置容器，或 Vercel 的 Active CPU 计费），按需恢复才不会演变成高昂的常驻虚拟机账单。</li>
+  </ul>
+</div>
+
+<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</strong></a>
+
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>站内 Sandbox 专题对照</strong>：本篇聚焦冷启动与工作区就绪延迟；不同隔离机制（V8 Isolate 到完整 VM）的边界选型见上方关联阅读；离线 RL 训练如何通过 EROFS 按需加载与内存冷页回收提升单机密度，见 <a href="./dsec-sandbox.html">DSec：大规模 Agent Sandbox 的分层加载与资源超卖</a>；Cloudflare 如何以 Durable Object 管状态、把从 Dynamic Worker 到完整 Sandbox 串成五级分级执行阶梯，见 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a>。</li>
+  </ul>
+</blockquote>
+
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>Vercel · <a href="https://vercel.com/blog/vercel-sandbox-is-now-generally-available">Run untrusted code with Vercel Sandbox, now generally available</a><span>（2026-01）</span></li>
+    <li>Stripe · <a href="https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents-part-2">Minions: Stripe's one-shot, end-to-end coding agents—Part 2</a><span>（2026-02）</span></li>
+    <li>Cloudflare · <a href="https://blog.cloudflare.com/faster-agent-sandboxes/">Cloudflare Containers, rebuilt to scale agent sandboxes</a><span>（2026-09）</span></li>
+    <li>E2B · <a href="https://github.com/e2b-dev/runtime/blob/main/docs/ARCHITECTURE.md">E2B Infrastructure Architecture</a><span>（2026-12）</span></li>
+  </ul>
+</div>
