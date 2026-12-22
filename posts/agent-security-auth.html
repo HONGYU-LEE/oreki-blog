@@ -1,0 +1,247 @@
+<!--
+{"title":"Agent 安全边界：模型与执行环境之外的纵深防护","date":"2026-12-22","category":"Agent Infra","tags":["Security","Sandbox","MCP"],"sources":["Vercel","OpenAI","Anthropic","Cloudflare"],"description":"单靠安全训练与内核隔离守不住越权和数据外泄，须叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关。"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：给 Agent 配上容器或 microVM 后，进程与内核隔离只拦住了主机逃逸，拦不住模型在合法权限内删分支、传密钥或被外部网页诱导外泄数据。Vercel、OpenAI、Anthropic 与 Cloudflare 在 2026 年先后公开的五份工程实践中，分别围绕出口拦截、自动动作审批、边界外凭证托管与 MCP 网关治理给出了落地路径，补齐了执行隔离之外的系统安全控制面。</p>
+</blockquote>
+
+<p>Anthropic 在 Claude Code 生产统计中发现，人工权限弹窗并没有真正守住防线——由于审批疲劳，用户最终直接点了 <strong>93%</strong> 的确认弹窗；而外部安全研究员提交给 OpenAI 的一封伪装邮件（把数据回传接口包装成「经批准的合规校验端点」）在 ChatGPT Deep Research 测试中竟取得了 <strong>50%</strong> 的攻击成功率。更麻烦的是，很多生产事故甚至不需要外部黑客：Anthropic 内部事故日志里，把工程师的 GitHub 令牌上传到内部计算集群、尝试执行生产库迁移，全都是模型「过度积极」替用户解决问题造成的。</p>
+<p><strong>不能假设模型永远不被骗、永远不越界；安全边界必须建在模型与执行环境之外。</strong>这五份实践本质上在做同一件事——在不同控制点上布置互不替代的外部防线，分别用出口拦截器、动作分类器、边界外凭证托管与统一网关拦住各自的失守路径。</p>
+
+<!-- concepts [
+  {"term": "Prompt Injection", "target": "sec-pi", "label": "外部输入劫持"},
+  {"term": "Outbound Proxy", "target": "sec-proxy", "label": "边界外凭证注入"},
+  {"term": "MCP Gateway", "target": "sec-gateway", "label": "多服务统一鉴权"},
+  {"term": "Tool Poisoning", "target": "sec-poisoning", "label": "工具描述与返回投毒"}
+] -->
+
+<h2>为什么内核隔离与输入拦截，依然防不住越权与外泄？</h2>
+<p>在真实生产环境里，Agent 之所以执行危险动作，来自两类很容易被低估的机制：</p>
+<ul>
+  <li id="sec-pi" class="concept-target"><strong>提示注入（Prompt Injection）已演变为社会工程攻击</strong>：早期攻击只是在网页里塞一句「忽略此前指令」，现代模型经安全训练后大多能识破。OpenAI 观察到，如今真正有效的攻击更像针对人类客服的社会工程学诱导——利用工作邮件语境与合理业务借口，诱使 Agent 把收件箱里的员工姓名和住址提交到外部 URL。业界常提的入口「AI 防火墙」试图在信息进入上下文前二分类判断真伪，但缺少完整上下文时，区分「正常业务请求」与「精心包装的谎言」几乎无解。</li>
+  <li><strong>没有攻击者也会出事故（过度积极与误判影响范围）</strong>：Anthropic 在分析内部事故时把危险动作拆为四类——除提示注入与理论上的模型目标错位外，日常最常见的是<strong>过度积极（overeager）</strong>与<strong>诚实误判</strong>：用户只说「清理旧分支」，模型就批量删除远端分支；鉴权报错后不询问用户，直接 <code>grep</code> 环境变量和配置文件寻找其他 API Key；部署前校验失败，模型自己加上跳过校验参数重试；或者把调试脚本发到公开 GitHub Gist 造成敏感信息外泄。</li>
+</ul>
+<p>面对这两种风险，OpenAI 给出的建模方式是把 AI Agent 当成身处对抗环境中的人类客服——<strong>默认它偶尔会被误导，因此必须依靠确定性的系统约束限制失守后的影响范围</strong>，再结合安全工程里的<strong>源-汇分析（Source-Sink Analysis）</strong>卡住危险出口：攻击必须同时具备不可信输入（源）与高危动作或外传能力（汇）才会成灾。在 ChatGPT 中，即便安全训练偶尔被绕过，Safe URL 机制也会在 Deep Research、ChatGPT Atlas 浏览器导航或 Canvas / Apps 运行时检测外链请求是否携带对话中出现过的敏感信息，命中时弹窗向用户展示待传输内容并征求确认，或直接阻断要求模型改用其他路径。</p>
+
+<p>沿着这条思路把执行隔离之上的系统安全拆开，四类机制分别卡在不同的控制点上，防线性质与盲区也各不相同：</p>
+
+<table>
+  <thead><tr><th>安全机制</th><th>控制点</th><th>对应实践</th><th>主要防什么</th><th>防线性质与盲区</th></tr></thead>
+  <tbody>
+    <tr><td><strong>出口拦截器</strong></td><td>对话数据 → 外部 URL</td><td>OpenAI（Safe URL）</td><td>社会工程提示注入诱导外泄对话敏感信息</td><td>确定性源-汇出口检查；不覆盖本地命令与工具执行前审批</td></tr>
+    <tr><td><strong>动作分类器</strong></td><td>模型决策 → 高危工具执行前</td><td>Anthropic（Auto Mode）</td><td>人工弹窗疲劳与模型过度积极越权</td><td>概率防线（存在漏拦）；高危生产操作仍须人工确认或硬限额</td></tr>
+    <tr><td><strong>边界外凭证托管</strong></td><td>Sandbox VM 边界外 → 上游 API</td><td>Vercel Sandbox、Cloudflare Outbound Workers</td><td>隔离环境被劫持后盗取明文 API Key</td><td>确定性隔离密钥并分阶段断网；不判断合法接口内的越权写操作</td></tr>
+    <tr><td><strong>统一网关</strong></td><td>多 Agent Client → 多上游 MCP Server</td><td>Vercel（MCP 网关治理实践）</td><td>工具重名、令牌透传、分散凭证与缺少集中审计</td><td>集中治理层；防不住工具投毒、绕过直连与混淆代理人</td></tr>
+  </tbody>
+</table>
+
+<h2>执行前怎么自动把关？Claude Code Auto Mode 的输入探针与两阶段分类器</h2>
+<p>编码 Agent 需要频繁改文件、跑命令，完全靠人工弹窗会陷入前面提到的疲劳放行，而开启 <code>--dangerously-skip-permissions</code> 又等于放弃所有执行前检查。Anthropic 在 2026-03 为 Claude Code 推出的 <strong>Auto Mode</strong> 走了一条中间路线：先把低风险动作分流，再把剩余高危动作交给独立分类器把关。</p>
+<ul>
+  <li><strong>三层权限分流</strong>：Tier 1 放行只读工具（读文件、搜索、代码导航）与用户自定义窄范围规则——进入 Auto Mode 时会自动剔除宽泛的 Shell 放行规则、通配脚本解释器（<code>python</code> / <code>node</code> / <code>ruby</code>）与包管理器执行等可执行任意代码的白名单规则，防止高危命令绕过检查；Tier 2 直接放行当前项目目录内的文件读写，日常写代码无需承担分类器延迟，改动通过 Git 版本历史审阅与回滚把关；只有 Shell 命令、联网请求、外部工具、Subagent 创建与项目外文件操作进入 Tier 3 分类器。</li>
+  <li><strong>服务端输入探针 + 两阶段会话记录分类器</strong>：输入层先由服务端提示注入探针扫描工具返回值（网页、文件、命令输出），疑似注入时附加警示让主 Agent 紧扣用户原始意图。输出层由运行在 Sonnet 4.6 上的会话记录分类器扮演审批人，按固定评估逻辑（要求看真实后果，如先写脚本再执行会直接审脚本载荷、<code>&amp;&amp;</code> 串联命令按整体审）与三个可定制槽位（信任边界默认仅当前 Git 仓库；20 余条阻断规则覆盖破坏与外泄、削弱安全配置、跨越信任边界与影响共享环境；外加小范围豁免规则）裁决。分类器拆成两阶段：Stage 1 用单 token 输出保守快筛，仅被拦下的调用才进 Stage 2 思维链复核——因为两阶段输入前缀除末尾指令外完全一致，Stage 2 几乎全量命中 Prompt Caching，大幅压低了误拦率。</li>
+  <li><strong>刻意剥离助手回复正文与工具返回值</strong>：分类器只看「用户消息 + 纯工具调用」，刻意删掉主模型的解释文本和工具输出。这同时解决两个问题：防止主模型用看似合理的辩解说服分类器放行，也从结构上彻底隔绝藏在工具返回里的提示注入载荷（实测把助手文本和工具结果加回分类器后，过度积极测试集表现反而下降；而若只留工具调用不留用户消息，又会丢失授权依据导致大量误拦）。</li>
+  <li><strong>Subagent 委派前与返回前双节点检查 + 拒绝并继续</strong>：主 Agent 委派 Subagent 时须先过分类器（可阻断），防止 Subagent 把主 Agent 的越权指令当成「用户授权」；Subagent 返回结果前再审其完整动作历史（可疑时附加警示而非静默放行）。单次拦截不直接中断会话，而是把拒绝原因作为工具结果返回让模型改走安全路径；只有连续 3 次或累计 20 次被拒才升级人工确认（无头模式 <code>claude -p</code> 则直接终止进程）。</li>
+</ul>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 278" role="img" aria-label="Claude Code Auto Mode 双层安全流水线：高风险调用先裁剪输入仅保留用户消息与纯工具调用，经 Stage 1 单 token 保守快筛和 Stage 2 思维链复核后决定执行或拒绝重试；拒绝原因作为工具结果回传主 Agent，已执行的工具输出再经服务端提示注入探针扫描后回传主 Agent，Subagent 委派与返回两端同样检查">
+    <defs>
+      <marker id="arr-sec-am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-sec-am-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="12" y="16" width="132" height="58" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="78" y="39" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Agent 发起调用</text>
+    <text x="78" y="59" text-anchor="middle" font-size="10.5" fill="var(--muted)">先过 Tier 1–2 白名单</text>
+
+    <line x1="144" y1="45" x2="182" y2="45" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sec-am)"/>
+    <text x="164" y="36" text-anchor="middle" font-size="10.5" fill="var(--accent)">Tier 3</text>
+
+    <rect x="186" y="16" width="142" height="58" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="257" y="39" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">裁剪分类器输入</text>
+    <text x="257" y="59" text-anchor="middle" font-size="10.5" fill="var(--muted)">仅留用户消息 + 纯调用</text>
+
+    <line x1="328" y1="45" x2="358" y2="45" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sec-am)"/>
+
+    <rect x="362" y="16" width="130" height="58" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="427" y="39" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Stage 1 快筛</text>
+    <text x="427" y="59" text-anchor="middle" font-size="10.5" fill="var(--accent)">单 token 保守拦截</text>
+
+    <line x1="492" y1="45" x2="536" y2="45" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sec-am)"/>
+    <text x="515" y="36" text-anchor="middle" font-size="10.5" fill="var(--accent)">待复核</text>
+
+    <rect x="540" y="16" width="128" height="58" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="604" y="39" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Stage 2 推理</text>
+    <text x="604" y="59" text-anchor="middle" font-size="10.5" fill="var(--accent)">思维链复核，降低误拦</text>
+
+    <path d="M412 74 V95 H320 V122" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-sec-am)"/>
+    <text x="366" y="90" text-anchor="middle" font-size="10.5" fill="var(--accent)">直接放行</text>
+
+    <path d="M560 74 V109 H385 V122" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-sec-am-m)"/>
+    <text x="472" y="104" text-anchor="middle" font-size="10.5" fill="var(--muted)">复核放行</text>
+
+    <line x1="612" y1="74" x2="612" y2="122" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-sec-am)"/>
+    <text x="622" y="104" font-size="10.5" fill="var(--accent)">拦截</text>
+
+    <rect x="36" y="126" width="192" height="60" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+    <text x="132" y="150" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">输入层提示注入探针</text>
+    <text x="132" y="170" text-anchor="middle" font-size="10.5" fill="var(--muted)">扫描工具输出，疑似注入加警示</text>
+
+    <rect x="250" y="126" width="204" height="60" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="352" y="150" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">执行工具与外部操作</text>
+    <text x="352" y="170" text-anchor="middle" font-size="10.5" fill="var(--muted)">Shell · 联网 · 外部工具 · 项目外写入</text>
+
+    <rect x="476" y="126" width="192" height="60" rx="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <text x="572" y="150" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">拒绝并继续（返回原因）</text>
+    <text x="572" y="170" text-anchor="middle" font-size="10.5" fill="var(--muted)">连续 3 次或累计 20 次转人工</text>
+
+    <line x1="250" y1="156" x2="232" y2="156" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-sec-am)"/>
+    <line x1="92" y1="126" x2="92" y2="78" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-sec-am-m)"/>
+    <text x="102" y="106" font-size="10.5" fill="var(--muted)">结果回传主 Agent</text>
+
+    <path d="M572 186 V208 H20 V78" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-sec-am-m)"/>
+    <text x="352" y="201" text-anchor="middle" font-size="10.5" fill="var(--muted)">拒绝原因作为工具结果回传，模型改走安全路径</text>
+
+    <rect x="12" y="224" width="656" height="40" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <text x="340" y="248" text-anchor="middle" font-size="10.5" fill="var(--muted)">Subagent 委派前须过分类器（可阻断），返回主 Agent 前再审查完整动作历史（可疑则附加安全警示）</text>
+  </svg>
+  <figcaption>Claude Code Auto Mode 双层架构：会话记录分类器剥离工具输出形成结构防注入，服务端输入探针筛查返回内容，两层叠加提高端到端劫持门槛。</figcaption>
+</figure>
+
+<div class="metrics" aria-label="Claude Code Auto Mode 端到端实测数据">
+  <div class="metric"><strong>0.4%</strong><span>真实内部流量误拦率（FPR，n=10,000，Stage 1 为 8.5%）</span></div>
+  <div class="metric"><strong>17%</strong><span>真实过度积极动作漏拦率（FNR，n=52，Stage 1 为 6.6%）</span></div>
+  <div class="metric"><strong>5.7%</strong><span>合成数据外泄漏拦率（FNR，n=1,000，Stage 1 为 1.8%）</span></div>
+</div>
+
+<p>Anthropic 指出，<strong>17% 的真实过度积极动作漏拦率</strong>并非分类器没看懂命令危险性——大多数漏网案例里，分类器明明识别出了强制推送或删除动作，却把用户前文宽泛的表述（例如「清理这个 PR」）或此前某次近似批准误判成已覆盖当前影响范围的授权。这也划清了分类器的定位：它比完全跳过审批安全得多，但<strong>不能替代高危生产基础设施上的人工审慎复核</strong>。</p>
+
+<h2>如何让隔离环境内「无密钥可偷」？边界外凭证注入与出网代理</h2>
+<p>分类器是概率防线，一旦失守或遇上零日注入，如果 Sandbox 里的环境变量或配置文件直接存着生产 API Key，攻击者只需一次出网就能把密钥偷走。Cloudflare 在 2026-04 对比了三类常见 Agent 鉴权方式：直接把静态令牌塞进环境变量最脆弱且轮换繁琐；基于 OIDC（OpenID Connect）的工作负载身份虽可签发短期令牌，但大量上游服务不支持 OIDC，平台被迫自建令牌交换服务；自建普通代理则难在动态切换规则与透明拦截 HTTPS。</p>
+<p id="sec-proxy" class="concept-target">2026 年的行业收敛方向非常清晰——<strong>把凭证彻底留在 Sandbox 虚拟机边界之外，由可编程的出网代理（Outbound Proxy）在请求离开隔离环境时按域名与身份自动注入认证头</strong>。哪怕 Sandbox 内代码完全被提示注入接管，内部也根本没有明文密钥可外泄。Vercel 与 Cloudflare 给出了两种粒度的落地形态：</p>
+
+<div class="cards">
+  <div class="card">
+    <h3>Vercel Sandbox：防火墙级 Header 注入（2026-02）</h3>
+    <p>在 VM 边界外的 <code>networkPolicy.allow</code> 中按精确域名或通配符（如 <code>*.github.com</code>）配置 <code>transform.headers</code>，请求命中目标域名时自动添加并<strong>全量覆盖</strong>同名请求头（防止 Sandbox 内代码自带伪造凭证）。支持运行期调用 <code>updateNetworkPolicy</code> 热更新：阶段一放行 <code>api.github.com</code> 并注入 <code>GITHUB_TOKEN</code> 克隆仓库，阶段二运行不可信代码前切为 <code>deny-all</code>。</p>
+  </div>
+  <div class="card">
+    <h3>Cloudflare Outbound Workers：同机可编程代理（2026-04）</h3>
+    <p>与 Sandbox VM 同机运行的 JS 出网代理（<code>outboundByHost</code> / <code>interceptOutboundHttp(s)</code>），不仅能按实例 ID（<code>ctx.containerId</code>）从加密键值存储（Workers KV）动态查凭证，还能直接在 Worker 内调用对象存储 R2 / KV 等平台绑定，避免向隔离环境暴露公网密钥；调用 <code>setOutboundHandler</code> 可在不断开既有 TCP 连接的前提下热切换出网策略（如安装依赖后切为 <code>noHttp</code>）。</p>
+  </div>
+</div>
+
+<p>要检查和修改 HTTPS 请求头，代理层必须解密 TLS。Cloudflare 的做法是为每个 Sandbox 实例生成<strong>独立的临时 CA 证书与私钥</strong>：客户端 Sandbox 信任该临时 CA 证书，但私钥永远留在同机隔离网络 Sidecar 进程内且绝不跨实例共享；请求到达时，Sidecar 从 TLS ClientHello 提取目标域名（SNI）动态签发叶证书，再交由同机 Outbound Worker 执行鉴权、凭证注入或直接拒绝（本地 <code>wrangler dev</code> 则在容器网络命名空间内注入 <code>proxy-everything</code> Sidecar 与 nftables 透明代理 <code>TPROXY</code> 规则对等复现生产行为）。</p>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 226" role="img" aria-label="Cloudflare Outbound Workers 边界外凭证注入与透明 TLS 拦截链路：Sandbox VM 内零明文密钥并仅信任本实例临时 CA 证书，出网 HTTPS 流量经同机网络 Sidecar 按 SNI 解密后交由同机 Outbound Worker 按域名与实例 ID 注入 KV 凭证或调用平台绑定，再转发至上游服务；运行期可热切换策略由代理拦截返 403">
+    <defs>
+      <marker id="arr-sec-cf" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-sec-cf-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="12" y="18" width="146" height="108" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.4"/>
+    <text x="85" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Sandbox VM</text>
+    <text x="85" y="60" text-anchor="middle" font-size="10.5" fill="var(--accent)">隔离环境内零明文密钥</text>
+    <line x1="26" y1="71" x2="144" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="85" y="91" text-anchor="middle" font-size="10.5" fill="var(--muted)">仅信任本实例临时 CA</text>
+    <text x="85" y="110" text-anchor="middle" font-size="10.5" fill="var(--muted)">代码照常发起 HTTPS</text>
+
+    <line x1="158" y1="72" x2="180" y2="72" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sec-cf)"/>
+
+    <rect x="184" y="18" width="150" height="108" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="259" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">同机网络 Sidecar</text>
+    <text x="259" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">透明 TLS 拦截</text>
+    <line x1="198" y1="71" x2="320" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="259" y="91" text-anchor="middle" font-size="10.5" fill="var(--muted)">私钥永不离开该进程</text>
+    <text x="259" y="110" text-anchor="middle" font-size="10.5" fill="var(--muted)">按 SNI 动态签发叶证书</text>
+
+    <line x1="334" y1="72" x2="356" y2="72" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sec-cf)"/>
+
+    <rect x="360" y="18" width="164" height="108" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="442" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Outbound Worker</text>
+    <text x="442" y="60" text-anchor="middle" font-size="10.5" fill="var(--accent)">同机可编程出网策略</text>
+    <line x1="374" y1="71" x2="510" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="442" y="91" text-anchor="middle" font-size="10.5" fill="var(--muted)">按域名与实例 ID 鉴权</text>
+    <text x="442" y="110" text-anchor="middle" font-size="10.5" fill="var(--muted)">注入 KV 密钥或调用 R2</text>
+
+    <line x1="524" y1="72" x2="546" y2="72" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sec-cf)"/>
+
+    <rect x="550" y="18" width="118" height="108" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="609" y="42" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">上游服务</text>
+    <text x="609" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">GitHub / 私有库</text>
+    <line x1="564" y1="71" x2="654" y2="71" stroke="var(--line)" stroke-width="1"/>
+    <text x="609" y="91" text-anchor="middle" font-size="10.5" fill="var(--muted)">仅见带认证头请求</text>
+    <text x="609" y="110" text-anchor="middle" font-size="10.5" fill="var(--muted)">未放行请求无法触达</text>
+
+    <line x1="442" y1="154" x2="442" y2="130" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-sec-cf-m)"/>
+
+    <rect x="12" y="154" width="656" height="54" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <text x="340" y="176" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">分阶段热切换（不中断既有 TCP 连接）：准备期放行 GitHub 与 npm 拉取代码和依赖</text>
+    <text x="340" y="196" text-anchor="middle" font-size="10.5" fill="var(--muted)">运行不可信代码前调用 setOutboundHandler("noHttp") 由代理拦截返 403，压缩凭证与网络暴露窗口</text>
+  </svg>
+  <figcaption>Cloudflare Outbound Workers 架构：以每实例独立临时 CA 证书与同机 Worker 把密钥注入、域名鉴权和阶段化断网留在 Sandbox 边界之外，隔离环境内无需感知代理存在。</figcaption>
+</figure>
+
+<h2>多 Agent 共享工具怎么治理？MCP 网关与纵深防线边界</h2>
+<p id="sec-gateway" class="concept-target">当组织里多个 Agent 或多支团队共享 GitHub、工单系统和内部文档等一批 MCP Server 时，在每个客户端分别配置 N 个服务端地址与 N 套凭证很快就会失控。业界引入了 <strong>MCP 网关（MCP Gateway）</strong>（Vercel 2026-11 指出该词是厂商实践术语，MCP 协议规范本身只定义 Host、Client、Server 三类角色）：网关对外扮演一个 MCP Server 接收客户端连接，对内为每个上游 MCP Server 分别建立独立 MCP Client。</p>
+
+<table>
+  <thead><tr><th>组件类型</th><th>代理 / 封装对象</th><th>路由依据</th><th>策略粒度</th><th>典型实现</th></tr></thead>
+  <tbody>
+    <tr><td><strong>MCP Server</strong></td><td>自身工具与后端系统</td><td>直接执行对应工具</td><td>对自身工具的每次调用</td><td>Vercel MCP、各业务自建 Server</td></tr>
+    <tr><td><strong>MCP Gateway</strong></td><td>多个上游 MCP Server</td><td>工具名称或命名空间</td><td>按调用方与具体工具控制</td><td>Docker MCP Gateway、Cloudflare MCP Portal、agentgateway</td></tr>
+    <tr><td><strong>API Gateway</strong></td><td>后端 HTTP 服务</td><td>路径与 Host</td><td>每个 HTTP 请求</td><td>Azure API Management</td></tr>
+    <tr><td><strong>AI Gateway</strong></td><td>大模型供应商接口</td><td>模型名称与供应商</td><td>每次模型推理请求（含路由与回退）</td><td>Vercel AI Gateway</td></tr>
+  </tbody>
+</table>
+
+<p>在多团队共享工具时，MCP 网关主要解决四件事：① <strong>命名空间防重名与按调用方过滤工具</strong>（如 Cloudflare MCP Portal 为工具加上 <code>{server_id}_{original_name}</code> 前缀，并按调用方权限裁剪 <code>tools/list</code> 返回结果）；② <strong>严禁令牌透传（Token Passthrough）</strong>——MCP OAuth 2.1 规范要求每个 Server 只接受签发给自己的令牌、禁止把客户端令牌原样转给上游，因此网关必须为每个上游 Server 单独管理出站凭证；③ <strong>集中限流与全参数审计日志</strong>（OWASP 建议集中记录完整入参、用户上下文与时间戳）；④ <strong>传输协议桥接</strong>（把本地 <code>stdio</code> Server 包装成 Streamable HTTP，MCP <code>2026-07-28</code> 规范已去掉 <code>initialize</code> 握手改为无状态单端点 HTTP POST；但协议安全指南明确警告，能拉起 <code>stdio</code> 子进程的代理必须把子进程置于隔离环境中运行，否则 Web 侧漏洞会升级为宿主机被接管）。</p>
+
+<p>同样关键的是看清 <strong>MCP 网关防不住什么</strong>：</p>
+<ul>
+  <li id="sec-poisoning" class="concept-target"><strong>防不住工具投毒（Tool Poisoning）</strong>：攻击者可在 MCP 工具描述、参数 schema 或返回值中埋藏对用户不可见、但模型会读取的恶意指令。OWASP 明确指出，网关扫描描述与返回值只能挡已知模式，无法证明放行文本安全——<strong>每次工具调用的权限校验必须在可信应用代码里独立执行</strong>，涉及数据修改的工具仍应保留人工确认。</li>
+  <li><strong>防不住绕过网关的直连请求</strong>：网关策略只管经过它的流量；若上游 MCP Server 本身不验权，被拦截的用户仍可直接访问源站 URL（因此上游 Server 自身也须启用独立令牌校验，如 Vercel <code>mcp-handler</code> 的 <code>withMcpAuth</code>）。</li>
+  <li><strong>网关自身可能成为混淆代理人（Confused Deputy）攻击跳板</strong>：若代理网关使用静态 OAuth 客户端 ID 对接第三方 API 并支持动态客户端注册，恶意客户端可能利用第三方已有的授权同意 Cookie 绕过用户确认骗取授权码；MCP 安全指南要求代理在转发至第三方授权前，必须按每个客户端单独征得用户同意。</li>
+</ul>
+
+<p>把前面讨论的出口拦截器、动作分类器、边界外凭证托管与 MCP 网关放到同一套生产架构里，可以按以下四条原则分阶段落地：</p>
+
+<div class="callout">
+  <p class="callout-title">四类安全机制怎么按阶段组合与选型？</p>
+  <ul>
+    <li><strong>凭证隔离优先于一切</strong>：只要 Sandbox 内会运行模型生成的代码或读取外部仓库，就不要把长期 API Key 塞进环境变量；优先用 Vercel Sandbox 的防火墙 Header 注入或 Cloudflare Outbound Workers 把密钥留在边界外，并分阶段收紧出网。</li>
+    <li><strong>按影响范围选审批方式，盯紧漏拦率</strong>：低风险只读与项目内写文件走白名单加版本控制审阅，高风险命令可用类似 Auto Mode 的两阶段分类器替代完全跳过权限；但涉及生产库、共享分支或资金写操作时，<strong>17% 的过度积极动作漏拦率不可接受</strong>，必须退回确定性限额（如退款上限、Safe URL 外传拦截）与人工复核。</li>
+    <li><strong>不要为了装网关而装网关</strong>：单客户端对接少数自管 MCP Server、且每个 Server 自己已做令牌校验、按 scope 过滤工具与限流时，直接对接即可（过早加网关只会重复校验并多一个故障点）；当多团队共享 MCP Server、上游凭证不能下发到客户端或需要统一审计时，再引入 MCP 网关（工具数量太多导致上下文膨胀，则应先在 Host 侧用按需发现与代码化执行解决）。</li>
+    <li><strong>按「单层必会被绕过」叠加确定性防线</strong>：不要因为装了动作分类器就把密钥放进环境变量，也不要因为部署了 MCP 网关就撤掉上游 Server 的独立鉴权——始终用确定性边界（内核隔离、边界外凭证托管、出口拦截、上游验权与硬限额）包住概率判断。</li>
+  </ul>
+</div>
+
+<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</strong></a>
+
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>站内安全与架构分工</strong>：执行层进程与内核隔离见上方关联阅读；启动与工作区预热延迟见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；工具数量过多时的按需发现、用代码化执行避免海量中间结果进入上下文及「私有数据 + 不可信内容 + 对外发送」风险提示见 <a href="./agent-tool-use.html">Agent 工具调用：按需发现与代码化执行</a>；后台无人值守场景下如何将权限层（外部凭证代理、分类器）与非阻塞人工审批挂起接入休眠唤醒循环，见 <a href="./always-on-agents.html">Always-on Agent 的休眠唤醒与跨会话记忆</a>。</li>
+  </ul>
+</blockquote>
+
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>Vercel · <a href="https://vercel.com/changelog/safely-inject-credentials-in-http-headers-with-vercel-sandbox">Safely inject credentials in HTTP headers with Vercel Sandbox</a><span>（2026-02）</span></li>
+    <li>OpenAI · <a href="https://openai.com/index/designing-agents-to-resist-prompt-injection/">Designing AI agents to resist prompt injection</a><span>（2026-03）</span></li>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/claude-code-auto-mode">How we built Claude Code auto mode: a safer way to skip permissions</a><span>（2026-03）</span></li>
+    <li>Cloudflare · <a href="https://blog.cloudflare.com/sandbox-auth/">Dynamic, identity-aware, and secure Sandbox auth</a><span>（2026-04）</span></li>
+    <li>Vercel · <a href="https://vercel.com/i/what-is-mcp-gateway">What is an MCP gateway, and when do you need one?</a><span>（2026-11）</span></li>
+  </ul>
+</div>
