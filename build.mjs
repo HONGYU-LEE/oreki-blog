@@ -113,7 +113,7 @@ save('index.html',page('index',site.title,`<section class="wrap home-intro">
     <button type="button" class="tag" data-tag="" aria-pressed="true">全部标签</button>
     ${tagCounts.map(([t,n])=>`<button type="button" class="tag" data-tag="${esc(t)}" aria-pressed="false">#${esc(t)}<span>${n}</span></button>`).join('')}
   </div>`:''}
-  ${articles.map(a=>`<article class="entry" data-activity="${a.updated||a.date}" data-category="${esc(a.category)}" data-tags="${esc(JSON.stringify(a.tags))}" data-sources="${esc(JSON.stringify(a.sources))}">
+  ${articles.map(a=>`<article class="entry" data-activity="${a.updated||a.date}" data-revised="${a.updated&&a.updated!==a.date?'1':'0'}" data-category="${esc(a.category)}" data-tags="${esc(JSON.stringify(a.tags))}" data-sources="${esc(JSON.stringify(a.sources))}">
     <a class="entry-link" href="posts/${a.file}">
       ${meta(a)}
       <h3>${esc(a.title)}</h3>

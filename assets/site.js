@@ -37,6 +37,7 @@ if(select){
   const tagBar=$('.tag-bar');
   const tagButtons=[...document.querySelectorAll('.tag-bar .tag')];
   const entryTags=[...document.querySelectorAll('.entry .tag[data-tag]')];
+  const feed=$('.feed');
   const entries=[...document.querySelectorAll('.entry')];
   const sorting=$('.sort-options');
   const sortButtons=[...document.querySelectorAll('.sort-options button')];
@@ -45,14 +46,22 @@ if(select){
   const validTags=new Set(tagButtons.map(b=>b.dataset.tag).filter(Boolean));
   let activeTag='';
   let order='published';
+  function compareUpdated(a,b){
+    if(a.dataset.activity!==b.dataset.activity){
+      return a.dataset.activity<b.dataset.activity?1:-1;
+    }
+    return Number(b.dataset.revised||0)-Number(a.dataset.revised||0);
+  }
   function sortFeed(value){
     if(!sorting)return;
     const next=value==='updated'?'updated':'published';
+    if(feed)feed.dataset.sort=next;
     if(next===order)return;
     order=next;
-    // Stable ties retain the original publication order, including the slug tie-break.
+    // Order by latest activity date, putting same-day revisions ahead of unrevised posts,
+    // while keeping original publication order for remaining ties.
     const sorted=order==='updated'
-      ? [...entries].sort((a,b)=>b.dataset.activity.localeCompare(a.dataset.activity))
+      ? [...entries].sort(compareUpdated)
       : entries;
     emptyFeed.before(...sorted);
     for(const button of sortButtons)button.setAttribute('aria-pressed',String(button.dataset.sort===order));
@@ -105,6 +114,7 @@ if(select){
   if(sorting){
     $('#latest').classList.add('visually-hidden');
     sorting.hidden=false;
+    if(feed)feed.dataset.sort=order;
     for(const button of sortButtons)button.onclick=()=>{sortFeed(button.dataset.sort);syncUrl()};
   }
   select.onchange=()=>{filter();syncUrl()};

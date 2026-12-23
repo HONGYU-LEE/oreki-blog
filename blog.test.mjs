@@ -127,14 +127,88 @@ test('display revision dates separately, keeping the feed and archive in publica
   run(['build.mjs']);
   run(['check.mjs']);
   const home=get('dist/index.html'), archive=get('dist/archive.html');
-  assert.deepEqual([...home.matchAll(/class="entry" data-activity="([^"]+)"/g)].map(m=>m[1]),
-    ['2026-12-18','2026-12-19','2026-12-01','2026-12-20']);
+  assert.deepEqual([...home.matchAll(/class="entry" data-activity="([^"]+)" data-revised="([01])"/g)].map(m=>[m[1],m[2]]),
+    [['2026-12-18','0'],['2026-12-19','1'],['2026-12-01','0'],['2026-12-20','1']]);
   assert.match(home,/更新于 <time datetime="2026-12-19">12-19<\/time>/);
   assert.match(home,/更新于 <time datetime="2026-12-20">2026-12-20<\/time>/);
   assert.match(get('dist/posts/b.html'),/发布于 .*2026-12-15.*更新于 .*2026-12-19/);
   for(const name of ['a','d'])assert(!get('dist/posts/'+name+'.html').includes('更新于'));
   assert(!archive.includes('更新于')&&!archive.includes('2026-12-20'));
   assert.match(archive,/2026 年[\s\S]*posts\/a.html[\s\S]*posts\/b.html[\s\S]*2025 年[\s\S]*posts\/c.html/);
+});
+
+test('recent-updates sort prioritizes same-day revisions and syncs feed state and URL',async t=>{
+  const {Script}=await import('node:vm');
+  const {put,get,run}=fixture(t);
+  put('posts/a.html',source(body,{date:'2026-12-22'}));
+  put('posts/b.html',source(body,{date:'2026-12-21'}));
+  put('posts/c.html',source(body,{date:'2026-12-18',updated:'2026-12-21'}));
+  put('posts/d.html',source(body,{date:'2026-12-17',updated:'2026-12-21'}));
+  put('posts/e.html',source(body,{date:'2026-12-21',updated:'2026-12-21'}));
+  run(['build.mjs']);
+  run(['check.mjs']);
+  const home=get('dist/index.html');
+  const parsed=[...home.matchAll(/class="entry" data-activity="([^"]+)" data-revised="([01])" data-category="([^"]+)" data-tags="([^"]+)" data-sources="([^"]+)"[\s\S]*?href="posts\/([^"]+)"/g)]
+    .map(m=>({
+      slug:m[6], hidden:false,
+      dataset:{activity:m[1],revised:m[2],category:m[3],tags:m[4].replaceAll('&quot;','"'),sources:m[5].replaceAll('&quot;','"')}
+    }));
+  assert.deepEqual(parsed.map(e=>e.slug),['a.html','b.html','e.html','c.html','d.html']);
+
+  function mount(initialUrl){
+    const localEntries=parsed.map(e=>({slug:e.slug,hidden:false,dataset:{...e.dataset}}));
+    let order=[...localEntries];
+    const feed={dataset:{}};
+    const buttons=['published','updated'].map(sort=>{
+      const attrs={'aria-pressed':String(sort==='published')};
+      return {dataset:{sort},onclick:null,setAttribute(k,v){attrs[k]=v},getAttribute(k){return attrs[k]}};
+    });
+    const sorting={hidden:true};
+    const emptyFeed={hidden:true,before(...nodes){order=[...nodes]}};
+    const select={value:'',options:[{value:''},{value:'工程实践'}],onchange:null};
+    const sourceEl={value:'',options:[{value:''},{value:'Google'}],onchange:null};
+    const latest={classList:{add(){}}};
+    const dialog={open:false,querySelector(){return {value:'',oninput:null}},showModal(){},close(){}};
+    const location={href:initialUrl};
+    const history={replaceState(_s,_t,u){location.href=String(u)}};
+    const document={
+      documentElement:{dataset:{}},body:{dataset:{base:'./'}},
+      querySelector(q){
+        return {'#theme':{},dialog,'#results':{},'#search':{},'#close':{},'#category':select,'#source':sourceEl,
+          '.tag-bar':null,'.feed':feed,'.sort-options':sorting,'#empty-feed':emptyFeed,'#reset-filter':null,
+          '#latest':latest,'.prose':null,'.article-toc':null}[q]??null;
+      },
+      querySelectorAll(q){
+        return {'.entry':localEntries,'.sort-options button':buttons,'.entry a[data-source]':[],'.tag-bar .tag':[],'.entry .tag[data-tag]':[],'.concepts':[]}[q]??[];
+      },
+      addEventListener(){}
+    };
+    const sandbox={document,window:{notes:[]},location,history,URL,localStorage:{setItem(){}},addEventListener(){}};
+    new Script(get('dist/assets/site.js')).runInNewContext(sandbox);
+    return {getOrder:()=>order.map(e=>e.slug),feed,buttons,location};
+  }
+
+  const app=mount('https://example.test/index.html');
+  assert.equal(app.feed.dataset.sort,'published');
+  assert.deepEqual(app.getOrder(),['a.html','b.html','e.html','c.html','d.html']);
+
+  app.buttons[1].onclick();
+  assert.equal(app.feed.dataset.sort,'updated');
+  assert.equal(app.buttons[1].getAttribute('aria-pressed'),'true');
+  assert.equal(app.buttons[0].getAttribute('aria-pressed'),'false');
+  assert.equal(app.location.href,'https://example.test/index.html?sort=updated');
+  assert.deepEqual(app.getOrder(),['a.html','c.html','d.html','b.html','e.html']);
+
+  app.buttons[0].onclick();
+  assert.equal(app.feed.dataset.sort,'published');
+  assert.equal(app.location.href,'https://example.test/index.html');
+  assert.deepEqual(app.getOrder(),['a.html','b.html','e.html','c.html','d.html']);
+
+  const direct=mount('https://example.test/index.html?sort=updated');
+  assert.equal(direct.feed.dataset.sort,'updated');
+  assert.equal(direct.buttons[1].getAttribute('aria-pressed'),'true');
+  assert.equal(direct.buttons[0].getAttribute('aria-pressed'),'false');
+  assert.deepEqual(direct.getOrder(),['a.html','c.html','d.html','b.html','e.html']);
 });
 
 test('reject illegal revision dates and revisions before publication',t=>{
