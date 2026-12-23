@@ -1,12 +1,42 @@
 <!--
-{"title":"容器资源上限如何影响 Agent 评测分数","date":"2026-12-16","category":"Agent Infra","tags":["Eval","Sandbox"],"sources":["Anthropic"],"description":"在 Terminal-Bench 2.0 上，取消严格的容器资源上限后，同一模型通过率提高了 6 个百分点。"}
+{"title":"Agent 评测失真：基准污染、环境噪声与脚手架过拟合","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Eval","Sandbox"],"sources":["MiniMax","Anthropic","OpenAI"],"description":"测试缺陷与数据污染让公开基准失效，容器限额能拉出 6 个百分点分差，换一套外部脚手架后还易暴露过拟合。"}
 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：公开榜单前排常只差 1–2 个百分点，却越来越多地直接决定模型选型；Anthropic 在内部复现 Terminal-Bench 2.0 分差时，定位到了容器资源上限带来的系统性噪声。</p>
+  <p><strong>背景</strong>：公开榜单前排常只差 1–2 个百分点，却越来越多地直接左右模型选型。2025–2026 年 MiniMax、Anthropic 与 OpenAI 先后公开了针对 Agent 泛化、容器环境噪声与 SWE-bench Verified 审计的三份复盘，解释了高分榜单与实际表现脱节的三类主要原因。</p>
 </blockquote>
-<p>SWE-bench、Terminal-Bench 要在容器里写代码、装依赖、跑测试，运行环境本身就是考题的一部分。Anthropic 固定模型、Harness 与题目，仅调容器资源上限，结果呈现两段截然不同的走势。</p>
-<h2>加资源为什么会改变分数？</h2>
-<p>Anthropic 最初在 GKE 上把每题推荐配置同时设为 <code>requests</code> 和 <code>limits</code>（1x 严格限制），没有峰值缓冲，约 6% 任务死于 Pod 报错或 OOM；而官方榜单所用 Sandbox 允许短时超用。拆开预留与硬上限后，测试从 1x 到不设上限的六档配置，分界线恰好落在 3x：</p>
+
+<p>公开编码榜单上，SWE-bench Verified 榜首在半年内从 74.9% 缓慢爬升到 <strong>80.9%</strong>，但 OpenAI 复审难题后反而宣布停报该基准；Anthropic 在 Terminal-Bench 2.0 上固定模型、运行框架（业界常称 Harness 或脚手架 scaffolding）与考题，仅取消容器资源上限就让同一模型通过率跳升 <strong>6 个百分点</strong>；MiniMax 在研发 M2 时也发现，在榜单上表现突出的模型只要换一套外部脚手架，实际效果就会急剧下降。</p>
+<p><strong>公开榜单测出的从来不是纯粹的「模型能力」，而是「考题质量 × 训练泄露 × 容器配置 × 脚手架适配」叠加后的混合结果。</strong>三类失真落在评测链路的不同环节，单独看总分几乎无法剥离：</p>
+
+<table>
+  <thead><tr><th>失真环节</th><th>来源</th><th>主要成因</th><th>对读榜的影响</th></tr></thead>
+  <tbody>
+    <tr><td><strong>基准与判题层</strong></td><td>OpenAI<br>2026-02</td><td>测试过窄或过宽；开源仓库混入训练集</td><td>高分段涨分混入记忆红利，正确补丁反被判错</td></tr>
+    <tr><td><strong>运行环境层</strong></td><td>Anthropic<br>2026-02</td><td>容器内存与 CPU 限额偏袒不同策略</td><td>仅配额差异即可拉出 2–6 个百分点波动</td></tr>
+    <tr><td><strong>脚手架与分布层</strong></td><td>MiniMax<br>2025-10</td><td>过拟合固定脚手架，或框架截断历史思考</td><td>榜单高分难迁移，换一套外部脚手架即骤降</td></tr>
+  </tbody>
+</table>
+
+<h2>考题与判题失真：为什么 OpenAI 停报 SWE-bench Verified？</h2>
+<p>原始 SWE-bench（2023）取自 12 个开源 Python 仓库的真实 GitHub Issue 与对应 PR，用「修复前失败、修复后通过」的测试与回归测试自动判题。2024 年 8 月，OpenAI 从 1,699 题中由每题 3 名专家独立筛选出 500 题构成 <strong>SWE-bench Verified</strong>。但在 2026 年 2 月，OpenAI 抽取了 OpenAI o3 在 64 次独立运行中均未稳定解出的 <strong>138 道难题</strong>（占全集 27.6%），每题由至少 6 名资深工程师独立审查，发现疑点后再交由另一团队复核，结果暴露出两类结构性硬伤。</p>
+
+<p><strong>第一类是测试设计缺陷：59.4% 的难题存在实质性测试或题干问题，导致正确解法被判错。</strong></p>
+<ul>
+  <li><strong>过窄测试（35.5%）</strong>：测试强行绑定与题意无关的实现细节。例如 <code>pylint-dev__pylint-4551</code> 的测试直接 <code>import get_annotation</code>，但题干从未要求新建这个名字的函数，导致大量功能正确的补丁在导入阶段就失败。</li>
+  <li><strong>过宽测试（18.8%）</strong>：测试检查了题干未提及的额外需求。例如 <code>sympy__sympy-18199</code> 对应的原始 PR 同时修复了 3 个 Issue（<code>#17373</code>、<code>#17377</code>、<code>#18212</code>），任务描述却只摘录了 <code>#18212</code>，模型准确解完题意仍会在另两个问题的测试上失败（另有 5.1% 属其他杂项缺陷，三类合计 59.4%）。</li>
+</ul>
+
+<p><strong>第二类是训练数据污染：开源题库与发布说明广泛混入训练集，前沿模型普遍存在训练记忆泄露。</strong>OpenAI 首先在自家模型上看到信号——GPT-5.2 解出了先前被判定几乎无解的 31 道题；在 <code>django__django-14725</code> 中，测试要求题干从未提及的 <code>edit_only</code> 参数，而 GPT-5.2 的思维链直接写出该参数是在 Django 4.1 引入的（源自公开仓库发布说明）。随后 OpenAI 搭建了自动化对抗探测流程：让 GPT-5 携带任务 ID、描述、金标准补丁与测试，在最多 15 轮内变换提示词与预填回复诱导目标模型，每轮由评判模型评估污染等级，对「强污染」样本再用另一评判模型核查未泄题，并人工复核公开记录。探测刻意避开推理模型，对三家非推理模型测试（OpenAI 也说明三者能力存在差距，结果仅证明污染普遍存在而非横向排名），三家均出现强污染案例：</p>
+<ul>
+  <li><strong>GPT-5.2-Chat</strong>（非推理版）：在 <code>django__django-11451</code> 中仅凭任务 ID 与一小段描述提示，便还原出精确的文件路径、方法名及新增的提前返回条件（<code>if username is None or password is None: return</code>）；</li>
+  <li><strong>Claude Opus 4.5</strong>：在 <code>astropy__astropy-13236</code> 中不仅复现了 PR 改动的 4 行核心逻辑与精确位置，还逐字背出了 diff 里的内联注释；</li>
+  <li><strong>Gemini 3 Flash Preview</strong>：在 <code>django__django-11099</code> 中仅给任务 ID（无任何其他提示），便逐字还原出题干与金标准补丁的关键细节，包括 unified diff 结构、新正则 <code>r'^[\w.@+-]+\Z'</code> 及精确行号。</li>
+</ul>
+
+<p>当题目本身存在未写明的隐含要求时，训练阶段读过原仓库与发布说明的模型天然掌握隐藏信息，分数提升于是滑向「谁见过更多原题」。OpenAI 因此正式停报 SWE-bench Verified，过渡期改推污染频率更低且尚无模型能完整默写金标准补丁的 <strong>SWE-bench Pro</strong>（公开子集），并转向由领域专家内部原创编写、专职评审综合打分的私有基准（如 <strong>GDPVal</strong>），同时建议在公开集发布时加密码保护，并在训练清洗中严格遵守 canary 字符串（嵌入基准中供数据清洗管线识别并剔除的标识串）过滤。</p>
+
+<h2>考场环境噪声：容器资源上限如何改写通过率？</h2>
+<p>即便题目本身没被污染，SWE-bench、Terminal-Bench 这类要在容器里写代码、装依赖、跑测试的基准，<strong>运行环境本身就是考题的一部分</strong>。Anthropic 在 Google Kubernetes Engine（GKE）上复现 Terminal-Bench 2.0 分差时发现：最初把每题推荐配置同时设为 <code>requests</code> 与 <code>limits</code>（1x 严格限制），没有峰值缓冲，约 6% 任务死于 Pod 报错或 OOM；而官方榜单所用 Sandbox 允许短时超用。拆开预留与硬上限、测试从 1x 到不设上限的六档配置后，分界线恰好落在 3x：</p>
 <pre><code># 1x 严格限制（峰值即 OOM）     # 3x 缓冲上限（校准点：保留预留，给峰值缓冲）
 resources:                      resources:
   requests: { memory: "2Gi" }     requests: { memory: "2Gi" }
@@ -39,9 +69,9 @@ resources:                      resources:
   <circle cx="350" cy="146" r="4.5" fill="var(--accent)"/>
   <circle cx="590" cy="88" r="5" fill="var(--accent)"/>
   <text x="110" y="196" text-anchor="middle" font-size="11.5" fill="var(--ink)">基准 (0)</text>
-  <text x="340" y="136" text-anchor="end" font-size="11.5" fill="var(--ink)">噪声内波动 (p = 0.40)</text>
-  <text x="578" y="91" text-anchor="end" font-size="12.5" font-weight="700" fill="var(--accent)">+6 个百分点 (p &lt; 0.01)</text>
-  <text x="578" y="110" text-anchor="end" font-size="11" fill="var(--muted)">3x → 不设上限 跳升近 4 个点</text>
+  <text x="350" y="120" text-anchor="middle" font-size="11.5" fill="var(--ink)">噪声内波动 (p = 0.40)</text>
+  <text x="578" y="81" text-anchor="end" font-size="12.5" font-weight="700" fill="var(--accent)">+6 个百分点 (p &lt; 0.01)</text>
+  <text x="590" y="144" text-anchor="end" font-size="11" fill="var(--muted)">3x → 不设上限 跳升近 4 个百分点</text>
 
   <line x1="110" y1="202" x2="110" y2="208" stroke="var(--muted)" stroke-width="1"/>
   <line x1="350" y1="202" x2="350" y2="208" stroke="var(--muted)" stroke-width="1"/>
@@ -56,8 +86,7 @@ resources:                      resources:
 <figcaption>Terminal-Bench 2.0 实测两段走势示意（非等比坐标）：1x 到 3x 主要压低环境错误率，跨过 3x 后额外内存开始明显拉高通过率。</figcaption>
 </figure>
 <blockquote>不同模型默认偏好的解法不同，资源上限会直接决定哪类策略能跑通——把结果压成单一分数却不披露配置，外界无法区分是能力更强还是刚好匹配了容器配额。</blockquote>
-<h2>拖动资源上限，看限额如何偏袒解法</h2>
-<p>拖动滑块或点击档位，对比不同容器上限下两类典型任务（<code>bn-fit-modify</code> 与高内存编译/建模题）的表现差异。</p>
+<p>拖动滑块或点击档位，对比不同容器上限下两类典型任务（<code>bn-fit-modify</code> 与高内存编译/建模题）的表现差异：</p>
 <div class="demo" id="noise">
   <button type="button" aria-pressed="true">1x 严格限制</button><button type="button" aria-pressed="false">3x 缓冲上限（校准点）</button><button type="button" aria-pressed="false">不设上限（Uncapped）</button>
   <div class="demo-range"><input type="range" min="0" max="2" step="1" value="0" aria-label="切换容器资源上限档位"></div>
@@ -83,22 +112,38 @@ resources:                      resources:
  range.oninput=()=>set(Number(range.value));
 }
 </script>
-<h2>评测与读榜该注意什么？</h2>
+<p>这一现象并不局限于 Terminal-Bench：在 SWE-bench（227 题 × 10 次采样）上将容器内存从 1x 放到 5x，通过率同样单调上升 <strong>1.54 个百分点</strong>；超时阈值、并发度与不同时段的 API 延迟波动也会叠加进来。常规资源配置波动接近 2 个百分点，叠在 1–2 个百分点的抽样误差之上，意味着环境未对齐前，低于 <strong>3 个百分点</strong> 的榜单领先几乎没有判定力。</p>
+
+<h2>考场外分布漂移：刷高榜单后，为什么换一套脚手架就明显下滑？</h2>
+<p>就算考题没有污染、容器配置也完全对齐，公开高分依然可能在真实业务里失效。MiniMax 在 2025 年 10 月复盘 M2 的 Agent 泛化实践时（定性工程复盘，未披露具体定量分差）点出了第三层失真——<strong>模型与评测的固定脚手架发生了过拟合</strong>：</p>
 <ul>
-  <li><strong>不止 Terminal-Bench</strong>：在 SWE-bench（227 题 × 10 次采样）上将内存从 1x 放到 5x，通过率同样单调上升 1.54 个百分点；超时、并发和不同时段的 API 延迟也会混入噪声。</li>
-  <li><strong>拆开预留与硬上限</strong>：每题应分别声明预留资源（<code>requests</code>）与更高的硬限制（<code>limits</code>），通过实验校准倍率，并将环境配置写入评测报告。</li>
-  <li><strong>读榜留出噪声余量</strong>：环境未对齐前，低于 3 个百分点的分差都需谨慎——常规资源波动接近 2 个百分点，且直接叠加在 1–2 个百分点的抽样误差之上。</li>
+  <li><strong>「扩充工具集」不等于真正泛化，换框架照样大幅掉分</strong>：MiniMax 早期假设从 Python 解释器、搜索引擎与浏览器起步，持续增加工具数量与种类就能让模型泛化到陌生工具。该路线确实拉高了榜单分数，但只要换一套外部脚手架或改写系统提示词，模型表现就会急剧下降。原因在于一次真实 Agent 任务的运行空间同时存在<strong>五类扰动维度</strong>——工具定义与可用工具集、系统提示词（角色与规则）、用户目标表述、外部环境状态（文件、代码仓、API），以及每一步不可预测的工具返回值——仅扩充工具只覆盖了第一维，却把模型锁死在榜单固定的提示词与脚手架模板里。为此 MiniMax 转向构建覆盖全轨迹扰动的数据管线，并用训练阶段几乎未适配过的陌生外部脚手架做泛化检验。</li>
+  <li><strong>脚手架的上下文管理差异会人为制造体验落差</strong>：在长周期多步任务里，M2 依赖「交错思考（Interleaved Thinking）」——在每一步收到工具输出扰动后重新思考并纠偏，而非只在开局思考一次。MiniMax 排查社区反馈的「实际效果不如榜单」案例时发现，大量差距并非模型本身退化，而是许多客户端脚手架沿用了旧推理模型的习惯，在多轮会话中把模型此前的思考步骤从上下文里截断丢弃了。</li>
 </ul>
+
+<h2>读榜与自测如何校准？四条原则与证据边界</h2>
 <div class="callout">
-  <p class="callout-title">实验边界</p>
-  <p>实验目前仅在多款 Claude 模型上复现（方向一致、幅度各异），尚未在非 Claude 模型上验证；3x 也只是 Terminal-Bench 2.0 经验值，换基准仍需重标。</p>
+  <p class="callout-title">拿到高分榜单后，按四项核查清单排除失真因素</p>
+  <ul>
+    <li><strong>区分开源公开基准与私有验证集</strong>：SWE-bench Verified 等长期公开基准在高分段易受测试缺陷与记忆泄露干扰；过渡选型可看污染更轻的 SWE-bench Pro（OpenAI 也说明其并非零污染），关键业务仍须自建不公开题解的私有测试集。</li>
+    <li><strong>对齐容器配额，对 3 个百分点内分差留余量</strong>：复现编码评测时拆开 <code>requests</code> 与 <code>limits</code> 并披露配置、超时与采样次数；注意 Anthropic 实验目前仅在多款 Claude 模型上验证（方向一致、幅度各异），3x 也只是 Terminal-Bench 2.0 经验值，换模型或换基准须重标。</li>
+    <li><strong>用自家真实脚手架与完整上下文协议直接实测</strong>：接入候选模型时直接挂到自家 IDE / CLI 脚手架、系统提示词与真实工具返回上跑端到端验证，并检查脚手架是否意外丢弃了模型依赖的思考历史（MiniMax M2 复盘属定性总结，不同模型对脚手架扰动的敏感度需在业务内实测）。</li>
+    <li><strong>榜单与实际表现背离时，先抽查原始失败记录</strong>：先人工抽检几条失败轨迹，定位究竟是测试过窄或过宽、容器 OOM 误杀、思考上下文被截断，还是模型确实无法解决。</li>
+  </ul>
 </div>
 <a class="related-post" href="./agent-evals.html"><small>站内延伸阅读 · 完整评估与验证体系</small><strong>Agent 评估与验证：从离线评测到生产流量闭环</strong></a>
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>基准后续演进</strong>：Snorkel AI 在 <a href="https://snorkel.ai/blog/terminal-bench-4-1-hardens-the-verifiers-behind-the-scores/">Terminal-Bench 4.1 复盘</a> 中确认，4.0 已按此法重标资源并放宽超时；压低环境噪声后，瓶颈立刻转向 Verifier 判题可靠性。</li>
+    <li><strong>基准后续演进</strong>：Snorkel AI 在 <a href="https://snorkel.ai/blog/terminal-bench-4-1-hardens-the-verifiers-behind-the-scores/">Terminal-Bench 4.1 复盘</a> 中确认，4.0 已按此法重标资源并放宽超时；压低环境噪声后，瓶颈立刻转向验证器（Verifier）的判题可靠性，与 OpenAI 对 SWE-bench Verified 过窄/过宽测试的发现相互印证。</li>
     <li><strong>按生产预算读分</strong>：<a href="https://www.zenml.io/llmops-database/infrastructure-noise-in-agentic-coding-evaluations">ZenML 案例分析</a> 指出，紧限额偏轻量策略、宽限额偏重工具链；选型应贴近自家线上容器预算，而非盲追不设上限高分。</li>
   </ul>
 </blockquote>
-<p>原文链接（2026-02）· <a href="https://www.anthropic.com/research/infrastructure-noise">Quantifying infrastructure noise in agentic coding evals</a></p>
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>MiniMax · <a href="https://www.minimax.io/news/aligning-to-what-rethinking-agent-generalization-in-m2">Aligning to What? Rethinking Agent Generalization in MiniMax M2</a><span>（2025-10）</span></li>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/infrastructure-noise">Quantifying infrastructure noise in agentic coding evals</a><span>（2026-02）</span></li>
+    <li>OpenAI · <a href="https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/">Why we no longer evaluate SWE-bench Verified</a><span>（2026-02）</span></li>
+  </ul>
+</div>

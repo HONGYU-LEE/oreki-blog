@@ -84,7 +84,7 @@
 
 **架构示例**
 
-- **Codex：无状态 Agent Loop 的 Prompt 结构与前缀缓存**
+- **无状态 Agent Loop：Prompt 分层结构与前缀缓存**
 - Codex 将新消息追加到 Prompt 末尾，缓存命中时可复用相同前缀的计算结果。
 
 **实验示例**

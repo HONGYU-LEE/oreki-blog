@@ -116,7 +116,7 @@
   <ul>
     <li><strong>镜像与运行时解耦</strong>：<a href="https://fly.io/blog/docker-without-docker/">Fly.io 的生产实践</a>把 OCI 镜像还原成文件系统，再交给 Firecracker 启动；镜像格式和运行时隔离可以独立选择。</li>
     <li><strong>gVisor I/O 实测口径</strong>：<a href="https://gvisor.dev/docs/architecture_guide/performance/">gVisor 性能指南</a>区分了普通内存访问与经过 Sentry 的系统调用；官方基线测于开销最高的 ptrace 平台，评估仓库构建时建议在当前默认的 Systrap + Directfs 上单独实测大量小文件访问。</li>
-    <li><strong>站内对照</strong>：选定隔离后端后，如何通过快照懒加载与预热池优化冷启动与工作区就绪延迟，见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；执行隔离之上如何叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关，见 <a href="./agent-security-auth.html">Agent 安全边界：模型与执行环境之外的纵深防护</a>；Cloudflare 如何把 V8 Isolate 到完整 Sandbox 串成五级按需升级阶梯，见 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a>。</li>
+    <li><strong>站内对照</strong>：选定隔离后端后，如何通过快照懒加载与预热池优化冷启动与工作区就绪延迟，见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；执行隔离之上如何叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关，见 <a href="./agent-security-auth.html">Agent 安全边界：模型与执行环境之外的纵深防护</a>；Cloudflare 如何把 V8 Isolate 到完整 Sandbox 串成五级按需升级阶梯，见 <a href="./project-think.html">基于 Actor 的 Agent Runtime：休眠调度与分级执行</a>。</li>
   </ul>
 </blockquote>
 <div class="sources">
