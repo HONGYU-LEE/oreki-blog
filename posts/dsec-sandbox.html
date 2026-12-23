@@ -1,5 +1,5 @@
 <!--
-{"title":"大规模 Agentic RL Sandbox：稀疏负载下的高密度超卖与状态复用","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Sandbox","RL"],"sources":["Moonshot AI","DeepSeek"],"description":"对比 AgentENV 开源栈与 DSec 自研栈：借按需分层存储、冷页回收与增量分叉压低稀疏负载成本。"}
+{"title":"大规模 Agentic RL 的 Sandbox 架构","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Sandbox","RL"],"sources":["Moonshot AI","DeepSeek"],"description":"对比 AgentENV 开源栈与 DSec 自研栈：借按需分层存储、冷页回收与增量分叉压低稀疏负载成本。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：面向在线编码助手的 Serverless Sandbox 追求单实例秒级响应，而大规模离线 <strong>Agentic RL 训练与评测</strong>面对的是截然不同的工程约束——单次任务突发拉起数万个有状态环境、镜像库远超单机磁盘、实例绝大部分时间在等模型推理、且强化学习奖励驱动下的模型会主动寻找环境漏洞作弊。2026 年先后公开的 <strong>AgentENV</strong>（清华大学 MADSys Lab 与 Moonshot AI 联合开源，支撑 Kimi K3 训练）与 <strong>DSec</strong>（DeepSeek 内部底座，支撑 V3.2–V4.1 训练），分别给出了开源通用栈与垂直自研栈两套大规模生产蓝本。</p>
@@ -194,12 +194,12 @@
   </ul>
 </div>
 
-<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</strong></a>
+<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 隔离模型选型</strong></a>
 
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>站内 Sandbox 专题分工</strong>：隔离后端（V8 Isolate 到完整 VM）的边界选型及 DSec 四类后端定位见上方关联阅读与 <a href="./agent-sandbox.html#dsec-backends">DSec 为什么保留四种后端</a>；在线编码助手的冷启动与工作区预热延迟见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；执行隔离之外如何叠加出口拦截器、动作分类器与边界外凭证托管见 <a href="./agent-security-auth.html">Agent 安全边界：模型与执行环境之外的纵深防护</a>；对比面向在线一对一低闲置成本的运行时设计，见 <a href="./project-think.html">基于 Actor 的 Agent Runtime：休眠调度与分级执行</a>。</li>
+    <li><strong>站内 Sandbox 专题分工</strong>：隔离后端（V8 Isolate 到完整 VM）的边界选型及 DSec 四类后端定位见上方关联阅读与 <a href="./agent-sandbox.html#dsec-backends">DSec 为什么保留四种后端</a>；在线编码助手的冷启动与工作区预热延迟见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化</a>；执行隔离之外如何叠加出口拦截器、动作分类器与边界外凭证托管见 <a href="./agent-security-auth.html">模型之外的 Agent 安全边界</a>；对比面向在线一对一低闲置成本的运行时设计，见 <a href="./project-think.html">基于 Actor 模型的 Agent Runtime</a>。</li>
   </ul>
 </blockquote>
 

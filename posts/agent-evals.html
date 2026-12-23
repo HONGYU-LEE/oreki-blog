@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 评估与验证：从离线评测到生产流量闭环","date":"2026-12-21","category":"Agent Infra","tags":["Eval","Observability"],"sources":["Anthropic"],"description":"组合代码与模型评分器做评测，用统计校准与环境隔离控制噪声，再借 OpenTelemetry 与影子流量验证线上边界。"}
+{"title":"Agent 评估与线上验证体系","date":"2026-12-21","category":"Agent Infra","tags":["Eval","Observability"],"sources":["Anthropic"],"description":"组合代码与模型评分器做评测，用统计校准与环境隔离控制噪声，再借 OpenTelemetry 与影子流量验证线上边界。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：随着模型自主写代码和调用工具的能力迅速增强，生成结果的成本大幅下降，如何可靠地验证结果是否正确成了新的瓶颈。Anthropic 在 2026 年先后发布了 Agent 评测方法论、容器环境噪声量化、Claude Platform 原生 OpenTelemetry 追踪、安全评测方法论以及 Python 到 Rust 的生产流量验证实践五份资料，串起了从开发期到线上运行的完整评估体系。</p>
@@ -195,13 +195,13 @@
     <li><strong>评估投入与业务阶段错配</strong>：起步阶段用 20–50 道由手工检查转化的用例和简单脚本即可启动，过早搭建多轮仿真和影子流量反而拖慢迭代；等产品进入规模化阶段，再补齐 OpenTelemetry 追踪、A/B 测试、配对统计与高危隔离环境。</li>
   </ul>
 </div>
-<a class="related-post" href="./infrastructure-noise.html"><small>站内延伸阅读 · 评测失真与榜单校准</small><strong>Agent 评测失真：基准污染、环境噪声与脚手架过拟合</strong></a>
+<a class="related-post" href="./infrastructure-noise.html"><small>站内延伸阅读 · 评测失真与榜单校准</small><strong>Agent 评测为什么会失真</strong></a>
 
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
     <li><strong>开源评测工具</strong>：Anthropic 在安全评测文中提到不必从零造轮子——英国 AI 安全研究所（UK AISI）的开源框架 <a href="https://inspect.aisi.org.uk/">Inspect</a> 可直接覆盖评测运行、日志记录与评分流程，Anthropic 基于 Inspect 构建的 <a href="https://github.com/safety-research/petri">Petri</a> 则用于自动化多轮行为与安全测试。</li>
-    <li><strong>站内相关阅读</strong>：开发期独立验收与交接机制见 <a href="./long-running-harness.html">长周期 Agent 脚手架：跨会话任务交接与独立验收</a>；跨会话记录已验证规则、离线纠错与控制启动加载层体积的原理见 <a href="./context-engineering.html">Agent 上下文工程：有限注意力预算下的信息管理</a>。</li>
+    <li><strong>站内相关阅读</strong>：开发期独立验收与交接机制见 <a href="./long-running-harness.html">长周期任务的 Agent 脚手架</a>；跨会话记录已验证规则、离线纠错与控制启动加载层体积的原理见 <a href="./context-engineering.html">Agent 上下文工程</a>。</li>
   </ul>
 </blockquote>
 

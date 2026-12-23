@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 时代的 Monorepo：单仓优势与版本控制架构演进","date":"2026-12-17","category":"工程实践","tags":["Monorepo"],"sources":["Google","Anthropic"],"description":"单仓便于跨项目重构，Agent 的高频检出推动更多计算与缓存移到服务端。"}
+{"title":"Agent 时代的 Monorepo 与版本控制","date":"2026-12-17","category":"工程实践","tags":["Monorepo"],"sources":["Google","Anthropic"],"description":"单仓便于跨项目重构，Agent 的高频检出推动更多计算与缓存移到服务端。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：2016 年 Google 发表 Piper 论文解释 2.5 万名工程师为何共用单个 86 TB 代码仓；十年后，Anthropic 因 Claude 编码 Agent 推动合并吞吐在 4 个月内暴涨一个量级，用 5 个月自研 Scion 替换 Git。</p>
@@ -141,7 +141,7 @@
   <ul>
     <li><strong>技术谱系与归因争议</strong>：Meta Mononoke 前核心开发者在 <a href="https://sunshowers.io/posts/anthropic-mononoke-2/">技术复盘</a> 与 <a href="https://news.ycombinator.com/item?id=50106738">HN 讨论</a> 中指出，Scion 的父差异 Changeset 与递归 Derived Data 直接沿用了 Mononoke 的 Bonsai 模型（Anthropic 随后于 10 月 15 日补充脚注正式致谢）；这也说明 Anthropic 得以用 7 人小团队快速重写底座，是站在 Google / Meta 十年已验证架构之上，而非凭空发明。</li>
     <li><strong>高流速合入的隐性账单</strong>：<a href="https://news.ycombinator.com/item?id=50073633">HN 主讨论</a> 聚焦在吞吐暴涨后的人审带宽与质量兜底压力，并指出多数团队的务实路径仍是 Git（partial clone / sparse checkout / Scalar）搭配 Bazel 或 Nx；更隐蔽的风险在于乐观合入下的语义冲突——两条各自单测通过的改动合入后仍可能互相破坏，远比文本冲突难靠 Agent 局部自愈。</li>
-    <li><strong>站内对照</strong>：单仓之所以能放大编码 Agent 的上下文检索效率，与 <a href="./context-engineering.html">Agent 上下文工程：有限注意力预算下的信息管理</a> 中的按需轻量检索互为表里——前提是代码树与搜索索引本身覆盖完整调用链。</li>
+    <li><strong>站内对照</strong>：单仓之所以能放大编码 Agent 的上下文检索效率，与 <a href="./context-engineering.html">Agent 上下文工程</a> 中的按需轻量检索互为表里——前提是代码树与搜索索引本身覆盖完整调用链。</li>
   </ul>
 </blockquote>
 <div class="sources">

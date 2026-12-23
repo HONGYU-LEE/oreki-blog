@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机","date":"2026-12-18","updated":"2026-12-21","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["AWS","Anthropic","Cloudflare","DeepSeek"],"description":"从工具编排到仓库修复，先看代码需要哪些系统接口，再判断能否共享内核、哪些状态要跨轮次保留。"}
+{"title":"Agent Sandbox 隔离模型选型","date":"2026-12-18","updated":"2026-12-21","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["AWS","Anthropic","Cloudflare","DeepSeek"],"description":"从工具编排到仓库修复，先看代码需要哪些系统接口，再判断能否共享内核、哪些状态要跨轮次保留。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：同一个 Agent 平台往往要承接脚本编排、代码仓库修复乃至移动端测试；本文综合 AWS、Anthropic、Cloudflare 与 DeepSeek 的生产实践，梳理按任务约束分级选型的思路。</p>
@@ -109,14 +109,14 @@
   <p class="callout-title">选定后端，容量问题才刚开始</p>
   <p>DSec 的生产采样中，约 90% 的容器和 microVM 平均 CPU 用量不超过申请量的 5%。两类实例的存活时间中位数却分别达到 17.4 分钟和 15.5 分钟。要在同一台机器上保留更多工作区，平台还得解决镜像重复加载和空闲内存回收问题。</p>
 </div>
-<a class="related-post" href="./dsec-sandbox.html"><small>站内延伸阅读 · 大规模 RL 底座实战</small><strong>大规模 Agentic RL Sandbox：稀疏负载下的高密度超卖与状态复用</strong></a>
+<a class="related-post" href="./dsec-sandbox.html"><small>站内延伸阅读 · 大规模 RL 底座实战</small><strong>大规模 Agentic RL 的 Sandbox 架构</strong></a>
 
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
     <li><strong>镜像与运行时解耦</strong>：<a href="https://fly.io/blog/docker-without-docker/">Fly.io 的生产实践</a>把 OCI 镜像还原成文件系统，再交给 Firecracker 启动；镜像格式和运行时隔离可以独立选择。</li>
     <li><strong>gVisor I/O 实测口径</strong>：<a href="https://gvisor.dev/docs/architecture_guide/performance/">gVisor 性能指南</a>区分了普通内存访问与经过 Sentry 的系统调用；官方基线测于开销最高的 ptrace 平台，评估仓库构建时建议在当前默认的 Systrap + Directfs 上单独实测大量小文件访问。</li>
-    <li><strong>站内对照</strong>：选定隔离后端后，如何通过快照懒加载与预热池优化冷启动与工作区就绪延迟，见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；执行隔离之上如何叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关，见 <a href="./agent-security-auth.html">Agent 安全边界：模型与执行环境之外的纵深防护</a>；Cloudflare 如何把 V8 Isolate 到完整 Sandbox 串成五级按需升级阶梯，见 <a href="./project-think.html">基于 Actor 的 Agent Runtime：休眠调度与分级执行</a>。</li>
+    <li><strong>站内对照</strong>：选定隔离后端后，如何通过快照懒加载与预热池优化冷启动与工作区就绪延迟，见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化</a>；执行隔离之上如何叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关，见 <a href="./agent-security-auth.html">模型之外的 Agent 安全边界</a>；Cloudflare 如何把 V8 Isolate 到完整 Sandbox 串成五级按需升级阶梯，见 <a href="./project-think.html">基于 Actor 模型的 Agent Runtime</a>。</li>
   </ul>
 </blockquote>
 <div class="sources">

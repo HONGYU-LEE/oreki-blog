@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 上下文工程：有限注意力预算下的信息管理","date":"2026-12-17","updated":"2026-12-21","category":"Agent Infra","tags":["Context","Memory"],"sources":["Anthropic"],"description":"检索阶段补全分块背景或按需读取，会话内按成本选用清理与压缩，跨会话用外部笔记和离线 Dreaming 维护记忆。"}
+{"title":"Agent 上下文工程","date":"2026-12-17","updated":"2026-12-21","category":"Agent Infra","tags":["Context","Memory"],"sources":["Anthropic"],"description":"检索阶段补全分块背景或按需读取，会话内按成本选用清理与压缩，跨会话用外部笔记和离线 Dreaming 维护记忆。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：随着模型上下文窗口从 200K 扩大到 1M、Agent 从单轮问答进入跨会话长程任务，Anthropic 在 2024–2026 年先后发布了检索增强（Contextual Retrieval）、上下文工程总纲、官方 API 实践指南与 Agent 记忆架构四份工程资料，系统梳理了上下文从检索、会话管理到跨会话记忆的完整方案。</p>
@@ -93,7 +93,7 @@
   <tbody>
     <tr id="clearing" class="concept-target"><td><strong>Tool-Result Clearing</strong></td><td>只清理会话历史中早期的 <code>tool_result</code>（API <code>clear_tool_uses_20250919</code>，默认阈值 100K、保留最近 3 次调用），用占位符替换正文但保留 <code>tool_use</code> 记录</td><td><strong>不消耗额外模型推理</strong>，可重新获取时无不可逆丢失；但每次清理都会<strong>使该位置后的 Prompt Caching 前缀失效</strong>，须配 <code>clear_at_least</code> 确保单次释放量足以摊平重建缓存的写入成本</td><td>读大文件、调接口等<strong>可廉价重新获取</strong>的工具返回值占主体（如占 96% 的批量读文档场景）</td></tr>
     <tr id="compaction" class="concept-target"><td><strong>Compaction</strong></td><td>作用于整段会话历史（API <code>compact_20260112</code>，默认 150K 触发、最低 50K），把对话、工具记录和推理过程压缩成摘要替换前文（Claude Code 同时保留最近访问的 5 个文件）</td><td>基准 180K 触发后将峰值压至 169,164 token、生成约 2,783 token 摘要；细节抽检测试显示 <strong>3/3 主线核心事实保留，但 3/3 附录冷门数值丢失</strong>；自定义 <code>instructions</code> 会完全覆盖默认摘要提示词</td><td>长对话推理、用户上传文件或一次性接口等<strong>无法重新获取</strong>的综合上下文增长</td></tr>
-    <tr><td><strong>Subagent 隔离</strong></td><td>主窗口只保留高层规划，专职 Subagent 在独立干净窗口消耗数万 token 深入检索，仅回传 <strong>1,000–2,000 token</strong> 浓缩结论</td><td>主窗口隔离最彻底，但编排复杂度与总 token 消耗显著上升（见 <a href="./multi-agent-research.html">Multi-Agent 开放式检索</a>）</td><td>可并行拆解、探索路径很深的复杂调研与大代码库排查</td></tr>
+    <tr><td><strong>Subagent 隔离</strong></td><td>主窗口只保留高层规划，专职 Subagent 在独立干净窗口消耗数万 token 深入检索，仅回传 <strong>1,000–2,000 token</strong> 浓缩结论</td><td>主窗口隔离最彻底，但编排复杂度与总 token 消耗显著上升（见 <a href="./multi-agent-research.html">多 Agent 编排</a>）</td><td>可并行拆解、探索路径很深的复杂调研与大代码库排查</td></tr>
     <tr><td><strong>调用前过滤工具数据</strong></td><td>用 Tool Search 延后加载长尾工具定义，或用 PTC / Code Mode 在代码执行环境里过滤聚合中间结果，只回传最终结论</td><td>从源头避免大块明细进入消息历史（见 <a href="./agent-tool-use.html">Agent 工具调用</a>），比进入后再清理更能保住前缀缓存</td><td>接入数十个 MCP 工具，或需要拉取上千条明细做统计筛选</td></tr>
   </tbody>
 </table>
@@ -196,13 +196,13 @@
     <li><strong>离线算力延迟与平台绑定</strong>：Dreaming 的整理结果无法在当前会话立即生效，且全量高频重跑成本较高，生产环境需按数据变更频率或访问热度控制触发周期。此外，<code>clear_tool_uses_20250919</code>、<code>compact_20260112</code>、<code>memory_20250818</code> 及处于研究预览阶段的 Dreaming 均属 Claude 平台能力，跨模型落地需在自建 Harness 中自行保证工具调用配对、摘要回放以及记忆文件的存储与配额管理。</li>
   </ul>
 </div>
-<a class="related-post" href="./codex-agent-loop.html"><small>站内延伸阅读 · OpenAI 工程实践</small><strong>无状态 Agent Loop：Prompt 分层结构与前缀缓存</strong></a>
+<a class="related-post" href="./codex-agent-loop.html"><small>站内延伸阅读 · OpenAI 工程实践</small><strong>无状态 Agent Loop 与前缀缓存</strong></a>
 
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
     <li><strong>外部评测与工程实践补充</strong>：<a href="https://www.trychroma.com/research/context-rot">Chroma Context Rot 报告</a>（2025-07）实测 18 个模型证实退化远早于标称上限；EMNLP 2025 论文 <a href="https://arxiv.org/abs/2510.05381">Context Length Alone Hurts LLM Performance</a>（2025-10）证明即便完美检索出全部证据，纯输入长度增长仍会导致推理准确率下降 13.9%–85%。生产侧 <a href="https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus">Manus 复盘</a>（2025-07）补充了保护 KV-Cache 的实操经验（用 logit masking 替代动态删工具、压缩保留可重新获取的路径/URL、保留报错供模型自纠）；<a href="https://milvus.io/blog/agent-memory-dreaming-retrieval.md">Milvus 对 Dreaming 与检索层的分析</a>（2026-11）归纳出互补检索方式——先搜 Wiki 定位方向，再在对应会话的原始日志里用 <code>grep</code> 核实精确字面细节。</li>
-    <li><strong>站内分工对照</strong>：本篇是上下文与记忆管理总纲；各单项实现见 <a href="./agent-tool-use.html">Agent 工具调用：按需发现与代码化执行</a>（调用前控制工具定义与返回值体积）、<a href="./multi-agent-research.html">Multi-Agent 开放式检索：并行探索与上下文压缩</a>（多窗口隔离与 4×/15× 成本）、<a href="./long-running-harness.html">长周期 Agent 脚手架：跨会话任务交接与独立验收</a>（跨会话交接清单与独立验收）及 <a href="./always-on-agents.html">常驻型 Agent 架构：事件驱动唤醒与外围持久化</a>（后台事件驱动外围架构）。</li>
+    <li><strong>站内分工对照</strong>：本篇是上下文与记忆管理总纲；各单项实现见 <a href="./agent-tool-use.html">大规模场景下的 Agent 工具调用</a>（调用前控制工具定义与返回值体积）、<a href="./multi-agent-research.html">多 Agent 编排与协作边界</a>（多窗口隔离、4×/15× 成本与编排模式）、<a href="./long-running-harness.html">长周期任务的 Agent 脚手架</a>（跨会话交接清单与独立验收）及 <a href="./always-on-agents.html">常驻型 Agent 架构设计</a>（后台事件驱动外围架构）。</li>
   </ul>
 </blockquote>
 

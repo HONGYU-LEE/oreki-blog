@@ -1,21 +1,51 @@
 <!--
-{"title":"Multi-Agent 开放式检索：并行探索与上下文压缩","date":"2026-12-17","category":"Agent Infra","tags":["Multi-Agent","Context"],"sources":["Anthropic"],"description":"Claude Research 让多个独立窗口并行探索、分别提炼证据，以更多 token 换取更广的检索覆盖。"}
+{"title":"多 Agent 编排与协作边界","date":"2026-12-17","updated":"2026-12-23","category":"Agent Infra","tags":["Multi-Agent","Harness","Context"],"sources":["Anthropic","Google","DeepSeek","OpenAI"],"description":"先过单 Agent 与固定 Workflow 门槛，再按回复权、单任务并行或跨任务路由选拓扑，跨信任域切换 A2A。"}
 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：Claude Research 需跨 Web、Google Workspace 与 MCP 处理开放式研究，静态 RAG 与单 Agent 串行检索在开放分支与 200k 窗口下很快见顶；Anthropic 据此复盘这套多 Agent 系统从原型到生产的工程实践。</p>
+  <p><strong>背景</strong>：2024–2026 年，多 Agent 从框架演示走向生产落地，各家团队逐渐在四个层面形成清晰分工——Anthropic 界定了固定 Workflow、自主 Agent 与架构模式选型门槛，并以 Claude Research 复盘单任务广度并行实战；OpenAI 在 Agents SDK 中把应用内协作收敛为两种控制权模式；DeepSeek 针对多任务并发下的人类注意力瓶颈提出 Router-Worker 常驻双层架构；Google 则推出 A2A 协议，补齐跨框架与跨组织的黑盒互操作层。</p>
 </blockquote>
-<p>拆解完结论很直白：多 Agent 奏效并非源于「群智涌现」，而是把多个独立上下文窗口当成并行压缩器，拿成倍 token 预算换取探索容量。</p>
-<h2>为什么多 Agent 有效，代价又在哪？</h2>
+
+<p>多 Agent 落地的两个典型误区恰好相反：一类团队过早按角色拆出一堆 Agent，用数倍乃至十余倍于普通对话或单 Agent 的 token 预算换来上下文割裂、反复转述失真与难以排障的调用网；另一类团队死守单个聊天会话，既在开放式调研里被单窗口串行检索卡死，又在多任务并发时被迫用人脑同时盯住多个隔离窗口。</p>
+<p><strong>多 Agent 编排的核心不是挑选某个框架，而是沿三道工程边界逐级做决策</strong>：先确认任务是否真跨过了单 Agent 与固定 Workflow 的上限；再按「控制权归属」与「单任务扇出 vs 跨任务并发」选定应用内拓扑；最后在跨组织、不共享上下文的边界上切换到标准互操作协议。</p>
+
+<!-- concepts [
+  {"term":"Handoff","target":"handoff-pattern","label":"控制权移交"},
+  {"term":"Subagent","target":"subagent-pool","label":"并行压缩池"},
+  {"term":"A2A","target":"a2a-protocol","label":"跨组织协议"},
+  {"term":"MCP","target":"a2a-vs-mcp","label":"与 A2A 分工"}
+] -->
+
+<h2>拆多 Agent 之前：Workflow 门槛与应用内控制权模式</h2>
+<p>Anthropic 在 2024 年 12 月的架构总结中先划了一条分界线：<strong>Workflow</strong> 是用预定义代码路径编排模型与工具，控制流归代码，成本、延迟和审计路径可预期；<strong>Agent</strong> 是由模型根据环境反馈动态决定步骤与工具调用，控制流归模型，以更高的 token 消耗与误差累积风险换取灵活性。因此生产上应先用原生 LLM API 实现最简方案（跳过遮蔽 Prompt 与响应的重框架抽象），再沿「单次增强调用（检索/工具/记忆）→ 固定 Workflow → 单 Agent（按 Anthropic 2025-12 指南，可先挂 Skills 补足领域能力）→ 多 Agent」逐级加复杂度。</p>
+<p>对于编排拓扑可预先确定的任务，五种经典 Workflow 往往已足够覆盖：<strong>Prompt Chaining</strong>（顺序拆步并在中间加代码门禁，以延迟换准确率）、<strong>Routing</strong>（先分类再分流到专用提示词或不同规格模型）、<strong>Parallelization</strong>（拆段并发 <em>Sectioning</em> 或多路投票 <em>Voting</em>）、<strong>Orchestrator-Workers</strong>（中心模型动态拆解不可预测的子任务并汇总）以及 <strong>Evaluator-Optimizer</strong>（生成与评审按明确标准迭代打磨）。</p>
+<p>什么时候拆分多 Agent 才划算？综合 Anthropic 架构指南与 OpenAI 编排实践，须同时满足「动机成立」与「ROI 过线」：任务出现 (1) <strong>领域与契约分化</strong>——指令、工具集、权限审批或输出风格分化，或单 Agent 跨多个无关领域出现明显干扰，且加载按需工具 / Skills 仍难隔离；或 (2) <strong>需要多份独立上下文窗口并行探索</strong>——信息量或分支广度超过单窗口容量；同时须满足 (3) <strong>业务价值足以覆盖成本与治理开销</strong>——Anthropic 实测多 Agent 约消耗普通对话的 15× token（单 Agent 约 4×），其架构指南更按单 Agent 基线给出约 10–15× 的保守估算，且高合规、强审计场景（如金融审批）应优先停在单 Agent 或顺序 Workflow。</p>
+<p>一旦确认拆分，应用内编排首先要回答的问题是<strong>控制权归谁（谁拥有面向用户的最终回复权）</strong>。OpenAI Agents SDK 将这一分叉收敛为最简洁的两种代码接口：</p>
+<pre><code>// 1) Handoffs：分诊 Agent 交出控制权，由专家直接接管后续对话
+const triage = Agent.create({ name: "Triage agent", handoffs: [billingAgent, handoff(refundAgent)] });
+
+// 2) Agents as tools：主 Agent 保留对话所有权，把专家封装为受限工具调用
+const main = new Agent({ name: "Manager", tools: [summarizer.asTool({ toolName: "summarize_text", toolDescription: "Generate a concise summary of the supplied text." })] });</code></pre>
+<p>结合 OpenAI 的控制权视角与 Anthropic 的拓扑分类，应用内多 Agent 协作可归纳为三类：</p>
+<table>
+  <thead><tr><th>编排拓扑</th><th>控制权归属与交互方式</th><th>典型适用场景</th><th>主要风险与失效点</th></tr></thead>
+  <tbody>
+    <tr><td><strong>集中主控</strong><br><code>Agents as tools</code> / Supervisor / Orchestrator</td><td>主 Agent 持有用户对话权与全局编排，把子 Agent 当作受限工具调用并汇总最终结果</td><td>多源信息综合、需统一回复口径与集中执行业务规则，或动态拆解子任务</td><td>主窗口易膨胀；若主 Agent 必须转述改写子 Agent 输出，易出现转述失真与额外 token 损耗</td></tr>
+    <tr id="handoff-pattern" class="concept-target"><td><strong>控制权移交</strong><br><code>Handoffs</code> / Routing</td><td>当前 Agent 通过调用移交工具把会话权转给专家 Agent（可过滤移交历史并附带结构化元数据），后者直接回复用户</td><td>客服分诊、不同分支拥有独立工具集/策略与交互风格，且专家应直接面向用户</td><td>需防两方循环移交（handoff loop）；要求路由描述简明清晰，且单次移交内难以天然并行</td></tr>
+    <tr><td><strong>去中心化协作</strong><br>Swarm / Group Chat / Blackboard</td><td>对等 Agent 直接通信、共享群聊线程、事件流或黑板（Blackboard）知识库，无中心翻译层</td><td>开放式头脑风暴、跨专业交叉验证等低控制度探索任务</td><td>通信开销随节点数放大；易产生不可预测的涌现行为、死循环与冲突，审计和排障成本最高</td></tr>
+  </tbody>
+</table>
+<p>此外，Anthropic 指南也提到「运行时按需拼装、用完即销毁」的动态生成 Agent，但明确将其归为实验阶段，尚无成熟生产落地。真正跑通大规模生产的系统，大多落回有明确边界的集中主控或混合架构——下面两套实战分别对应<strong>单任务内部广度并行</strong>与<strong>跨任务常驻并发路由</strong>。</p>
+
+<h2>实战一（单任务广度并行）：Anthropic Research 的压缩流与生产护栏</h2>
+<p>Anthropic 的 Claude Research 面向跨 Web、Google Workspace 与 MCP 的开放式调研，静态 RAG 与单 Agent 串行检索在开放分支和 200K 窗口下很快见顶。Anthropic 采用 Opus 4 作主控 Lead、Sonnet 4 作并行 Subagent，拆解后的核心结论很直白：<strong>单任务内的多 Agent 奏效并非源于「群智涌现」，而是把多个独立上下文窗口当成并行压缩过滤器，拿成倍 token 预算换取探索覆盖度。</strong></p>
 <div class="metrics" aria-label="Anthropic 多 Agent 研究系统核心实测数据">
-  <div class="metric"><strong>+90.2%</strong><span>内部评测 vs 单 Opus 4</span></div>
+  <div class="metric"><strong>+90.2%</strong><span>Opus 4 + Sonnet 4 vs 单 Opus 4（内部评测）</span></div>
   <div class="metric"><strong>80%</strong><span>BrowseComp 方差归因 token</span></div>
   <div class="metric"><strong>~15×</strong><span>相对普通对话的 token 消耗</span></div>
   <div class="metric"><strong>最高降低 90%</strong><span>两级并行下的复杂查询耗时</span></div>
 </div>
-<blockquote>BrowseComp 归因中，token 用量、工具调用数与模型选型三项解释了 95% 的性能方差；升级到 Sonnet 4 带来的效率乘数，甚至高于给 Sonnet 3.7 的预算翻倍。</blockquote>
-<p>作为参照，单 Agent 开销已是普通对话的 ~4×，多 Agent 再高出一个量级——经济上只对高价值、可宽搜拆解（breadth-first）或涉及复杂多工具的任务成立。</p>
-<h2>Orchestrator-Worker 架构与并行压缩流</h2>
-<figure class="diagram-box">
+<blockquote>BrowseComp 归因中，token 用量、工具调用数与模型选型三项解释了 95% 的性能方差；升级到 Sonnet 4 带来的性能增益，甚至高于给 Sonnet 3.7 的预算翻倍——结合上方的 ~15× 开销，这种模式在经济上只对高价值、可按广度拆解的任务成立。</blockquote>
+<figure id="subagent-pool" class="diagram-box concept-target">
 <svg class="diagram" viewBox="0 0 680 322" role="img" aria-label="Anthropic 多 Agent 研究系统架构图：LeadResearcher 持久化计划到外部 Memory 并扇出并行 Subagent 池，大产物旁路直写外存，收敛后交由 CitationAgent 输出带引用报告">
   <defs>
     <marker id="arr-ma" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -26,92 +56,194 @@
     </marker>
   </defs>
 
-  <!-- LeadResearcher -->
   <rect x="16" y="16" width="404" height="62" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
   <text x="30" y="38" font-size="12.5" font-weight="700" fill="var(--ink)">LeadResearcher</text>
   <text x="406" y="38" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">Opus 4 · Extended Thinking</text>
   <text x="30" y="60" font-size="10.5" fill="var(--muted)">规划策略 · 分配预算与边界 · 综合发现并决定是否追加轮次</text>
 
-  <!-- Memory arrows -->
   <line x1="420" y1="37" x2="463" y2="37" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ma)"/>
-  <text x="442" y="30" text-anchor="middle" font-size="9.5" fill="var(--accent)">存计划</text>
+  <text x="442" y="30" text-anchor="middle" font-size="10.5" fill="var(--accent)">存计划</text>
   <line x1="466" y1="57" x2="423" y2="57" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-ma-m)"/>
-  <text x="442" y="71" text-anchor="middle" font-size="9.5" fill="var(--muted)">回读</text>
+  <text x="442" y="72" text-anchor="middle" font-size="10.5" fill="var(--muted)">回读</text>
 
-  <!-- External Memory -->
   <rect x="466" y="16" width="198" height="62" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
   <text x="565" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">External Memory</text>
-  <text x="565" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">持久化计划（防 &gt;200k 截断）</text>
+  <text x="565" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted)">持久化计划（防 &gt;200K 截断）</text>
 
-  <!-- Fan-out & Sync Barrier between Lead and Subagent Pool -->
   <line x1="208" y1="78" x2="208" y2="111" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ma)"/>
   <line x1="228" y1="114" x2="228" y2="81" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-ma-m)"/>
-  <text x="242" y="100" font-size="10" fill="var(--muted)">每批并行扇出 Subagent / 同步批处理汇合</text>
+  <text x="242" y="100" font-size="10.5" fill="var(--muted)">每批并行扇出 Subagent / 同步批处理汇合</text>
 
-  <!-- Parallel Subagent Pool -->
   <rect x="52" y="114" width="612" height="96" rx="6" fill="none" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
-  <text x="64" y="130" font-size="9.5" font-weight="600" fill="var(--muted)">PARALLEL COMPRESSION POOL（各自独立上下文窗口）</text>
+  <text x="64" y="131" font-size="10.5" font-weight="600" fill="var(--muted)">PARALLEL COMPRESSION POOL（各自独立上下文窗口）</text>
 
   <rect x="62" y="138" width="188" height="62" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
   <text x="156" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent 1（Sonnet 4）</text>
-  <text x="156" y="176" text-anchor="middle" font-size="10" fill="var(--muted)">并行调工具 · Web / MCP</text>
-  <text x="156" y="191" text-anchor="middle" font-size="10" fill="var(--muted)">按明确边界独立探索</text>
+  <text x="156" y="176" text-anchor="middle" font-size="10.5" fill="var(--muted)">并行调工具 · Web / MCP</text>
+  <text x="156" y="191" text-anchor="middle" font-size="10.5" fill="var(--muted)">按明确边界独立探索</text>
 
   <rect x="264" y="138" width="188" height="62" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
   <text x="358" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent 2（Sonnet 4）</text>
-  <text x="358" y="176" text-anchor="middle" font-size="10" fill="var(--muted)">先宽搜再聚焦 · 交替思考</text>
-  <text x="358" y="191" text-anchor="middle" font-size="10" fill="var(--muted)">过滤噪声，仅回传精炼发现</text>
+  <text x="358" y="176" text-anchor="middle" font-size="10.5" fill="var(--muted)">先宽泛检索再聚焦 · 交替思考</text>
+  <text x="358" y="191" text-anchor="middle" font-size="10.5" fill="var(--muted)">过滤噪声，仅回传精炼发现</text>
 
   <rect x="466" y="138" width="188" height="62" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
   <text x="560" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Subagent N（动态扩缩）</text>
-  <text x="560" y="176" text-anchor="middle" font-size="10" fill="var(--muted)">独立轨迹与工具集隔离</text>
-  <text x="560" y="191" text-anchor="middle" font-size="10" fill="var(--muted)">降低单路径依赖与盲区</text>
+  <text x="560" y="176" text-anchor="middle" font-size="10.5" fill="var(--muted)">独立轨迹与工具集隔离</text>
+  <text x="560" y="191" text-anchor="middle" font-size="10.5" fill="var(--muted)">降低单路径依赖与盲区</text>
 
-  <!-- Left Rail: LeadResearcher -> CitationAgent -->
   <path d="M28 78 V276 H49" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ma)"/>
-  <text x="36" y="232" font-size="10" font-weight="600" fill="var(--accent)">Lead 收敛退出循环 → 移交草稿与文档</text>
+  <text x="36" y="232" font-size="10.5" font-weight="600" fill="var(--accent)">Lead 收敛退出循环 → 移交草稿与文档</text>
 
-  <!-- CitationAgent -->
   <rect x="52" y="244" width="296" height="64" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
   <text x="200" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">CitationAgent → 最终报告</text>
   <text x="200" y="290" text-anchor="middle" font-size="10.5" fill="var(--muted)">核对文档与研究草稿，为每条论断定位来源引用</text>
 
-  <!-- Pool -> Filesystem bypass -->
   <line x1="516" y1="210" x2="516" y2="241" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-ma-m)"/>
-  <text x="506" y="232" text-anchor="end" font-size="10" fill="var(--muted)">大产物旁路直写外存，仅回传引用</text>
+  <text x="506" y="232" text-anchor="end" font-size="10.5" fill="var(--muted)">大产物旁路直写外存，仅回传引用</text>
 
-  <!-- Filesystem / Artifact -->
   <rect x="368" y="244" width="296" height="64" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="5 3"/>
   <text x="516" y="268" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Filesystem / Artifact 外存</text>
-  <text x="516" y="290" text-anchor="middle" font-size="10.5" fill="var(--muted)">绕过主 Agent 复制，减少「传话游戏」失真与开销</text>
+  <text x="516" y="290" text-anchor="middle" font-size="10.5" fill="var(--muted)">绕过主 Agent 复制，减少中转复述失真与开销</text>
 </svg>
-<figcaption>Subagent 池充当带独立窗口的并行压缩过滤器；Lead 先落盘计划防 200k 截断，大产物由 Subagent 直写外存回传引用。</figcaption>
+<figcaption>Anthropic Orchestrator-Worker 链路：Lead 先落盘计划防 200K 截断，Subagent 池并行过滤噪声，大产物直写外存回传引用。</figcaption>
 </figure>
-<h2>从原型到生产，靠什么兜住编排、评测与容错？</h2>
-<p>早期版本曾出现简单查询拉起 50 个 Subagent、无休止检索不存在信源、或单步报错级联跑偏等问题；生产落地真正起作用的是四组工程护栏：</p>
+<p>原型阶段曾频发简单查询拉起 50 个 Subagent、无休止搜索不存在信源或单步报错级联跑偏等问题，真正托住生产稳定性的是四组工程护栏：</p>
 <table>
-<thead><tr><th>工程维度</th><th>多 Agent 特有失控点</th><th>Anthropic 的落地手段</th></tr></thead>
-<tbody>
-<tr><td><strong>编排与预算控制</strong></td><td>指令模糊导致子任务重叠，或简单问题过度扇出</td><td>委派显式约定目标、输出格式、工具引导与边界；按复杂度分级设总预算（简单 1×3–10 次调用 / 对比 2–4×10–15 / 复杂 10+），每批并行拉起 3–5 Subagent × 各自 3+ 工具并行</td></tr>
-<tr><td><strong>工具接口自优化</strong></td><td>外部 MCP 描述质量参差，Agent 容易误选或反复报错</td><td>引导先短宽查询再收敛、专有工具优先；用 Claude 4 工具测试 Agent 试错并重写缺陷 MCP 描述，使后续任务耗时下降 <strong>40%</strong></td></tr>
-<tr><td><strong>非确定性评测</strong></td><td>同一起点可走不同合法路径，无法按固定步骤断言</td><td>早期用 ~20 条真实查询抓大跨度改动；以<strong>单次调用 LLM-as-judge</strong> 按事实/引用/完整性/信源质量/工具效率打分（状态变更类评<strong>终态</strong>），辅以人工测试抓 SEO 内容农场偏置</td></tr>
-<tr><td><strong>容错、追踪与发版</strong></td><td>长会话有状态、错误易级联，重跑昂贵且发版会打断在跑任务</td><td>确定性重试 + Checkpoint 断点恢复，同时把工具报错透传模型自适应；脱敏追踪决策模式排障；用 <strong>Rainbow Deployments</strong> 保持新旧版本并存切流</td></tr>
-</tbody>
+  <thead><tr><th>工程维度</th><th>多 Agent 特有失控点</th><th>Anthropic 的落地手段</th></tr></thead>
+  <tbody>
+    <tr><td><strong>委派与分级预算</strong></td><td>指令模糊致子任务重叠，或简单问题过度扇出</td><td>委派显式约定目标、输出格式、工具引导与边界；按复杂度分级设总预算（简单 1 个 Agent × 3–10 次调用 / 对比 2–4 个 Subagent × 10–15 次 / 复杂 10+ 个 Subagent），每批并行拉起 3–5 个 Subagent × 各自 3+ 工具并行</td></tr>
+    <tr><td><strong>工具接口自优化</strong></td><td>外部 MCP 描述参差，Agent 误选或反复报错</td><td>引导先用简短宽泛的查询再逐步聚焦、专有工具优先；用 Claude 4 工具测试 Agent 试错并重写缺陷 MCP 描述，使后续任务耗时下降 <strong>40%</strong></td></tr>
+    <tr><td><strong>非确定性评测</strong></td><td>同一起点可走不同合法路径，难按固定步骤断言</td><td>早期用约 20 条真实查询抓大幅改动；以<strong>单次调用 LLM-as-Judge</strong> 按事实/引用/完整性/信源质量/工具效率打分（状态变更类评<strong>终态</strong>），辅以人工测试抓 SEO 内容农场偏置</td></tr>
+    <tr><td><strong>容错、追踪与发版</strong></td><td>长会话有状态、重跑昂贵，发版易打断在跑任务</td><td>确定性重试 + Checkpoint 断点恢复，同时将工具报错透传模型自适应；不查看对话原文、仅追踪高层决策模式排障；用 <strong>Rainbow Deployments</strong>（灰度并存切流）避免打断在跑会话</td></tr>
+  </tbody>
 </table>
-<h2>这套设计的边界在哪里？</h2>
+<p>这套模式的明显边界在于：Lead 同步等待整批 Subagent 返回才能推进，易被单个慢长尾拖累且无法中途纠偏；同时，原文也明确指出多数编码任务难以像开放检索一样拆成独立分支，实时动态协同依然脆弱。</p>
+
+<h2>实战二（跨任务常驻并发）：DeepSeek Super-agent 的强制双层路由</h2>
+<p>Anthropic 解决的是<strong>单个复杂任务内部</strong>如何并行探索，而 DeepSeek Harness 团队在 2026 年 10 月发表《Super-agent 设计探索》（并开源研究原型 <a href="https://github.com/deepseek-ai/dsh-superagent-prototype">dsh-superagent-prototype</a>）时，瞄准了另一道完全不同的瓶颈：当单任务编码 Agent 越来越自主，<strong>多任务并发的上限不再取决于模型，而取决于人的注意力</strong>——据团队观察，人通常只能同时跟进 <strong>3–5 个活跃 Session</strong>。把多任务全塞进单 Session 会串行阻塞并混杂上下文；每件事新开 Session 又把人逼成手工搬运上下文的调度员。</p>
+<p>DeepSeek 的核心解法是把「跨渠道连续交互」与「多任务高并发执行」拆到 <strong>Router 与 Worker 两层</strong>，并把计算机系统的经典机制（Fast/Slow Path、Batching、Inline &amp; Spill、外部 Control Loop）搬进编排层：</p>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 318" role="img" aria-label="DeepSeek Super-agent 双层路由与快慢路径架构图：外部事件经程序层过滤后，已订阅 Thread 直通隔离 Worker，未订阅新事件进入常驻 Router 自动批处理并强制分派，Worker 结论回传 Router 统一对外回复，外置 Watchdog 定时巡检">
+  <defs>
+    <marker id="arr-ds" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-ds-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect x="16" y="22" width="134" height="60" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
+  <text x="83" y="46" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">环境事件 (Trigger)</text>
+  <text x="83" y="65" text-anchor="middle" font-size="10.5" fill="var(--muted)">IM · GitHub · CI</text>
+
+  <line x1="150" y1="52" x2="182" y2="52" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-ds-m)"/>
+
+  <rect x="186" y="22" width="148" height="60" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
+  <text x="260" y="46" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">程序层过滤 (Fast Path)</text>
+  <text x="260" y="65" text-anchor="middle" font-size="10.5" fill="var(--muted)">白名单滤噪 · 查订阅表</text>
+
+  <line x1="334" y1="52" x2="418" y2="52" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-ds-m)"/>
+  <text x="376" y="42" text-anchor="middle" font-size="10.5" fill="var(--muted)">未订阅事件</text>
+
+  <rect x="422" y="16" width="242" height="72" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+  <text x="543" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">常驻 Router Session（轻量模型）</text>
+  <text x="543" y="57" text-anchor="middle" font-size="10.5" fill="var(--muted)">自动 Batching · 不执行具体任务 · 强制分派</text>
+  <text x="543" y="75" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--accent)">统一多渠道回复（IM 限 100 词 / PR）</text>
+
+  <line x1="260" y1="82" x2="260" y2="130" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-ds)"/>
+  <text x="250" y="111" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">已订阅 Thread 直通 (Fast Path)</text>
+
+  <line x1="448" y1="88" x2="448" y2="130" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-ds-m)"/>
+  <text x="438" y="111" text-anchor="end" font-size="10.5" fill="var(--muted)">冷启动分派</text>
+
+  <line x1="476" y1="134" x2="476" y2="92" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-ds)"/>
+  <text x="486" y="111" text-anchor="start" font-size="10.5" font-weight="600" fill="var(--accent)">汇报结论</text>
+
+  <line x1="596" y1="134" x2="596" y2="92" stroke="var(--muted)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ds-m)"/>
+  <text x="606" y="111" text-anchor="start" font-size="10.5" fill="var(--muted)">定时巡检</text>
+
+  <rect x="16" y="134" width="478" height="90" rx="6" fill="none" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="28" y="151" font-size="10.5" font-weight="600" fill="var(--muted)">ISOLATED WORKER SESSIONS（强模型 + 完整工具 · 多对多订阅 Thread）</text>
+
+  <rect x="28" y="160" width="220" height="52" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="138" y="181" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Worker A（独立任务与目录）</text>
+  <text x="138" y="200" text-anchor="middle" font-size="10.5" fill="var(--muted)">异步 start/stop · 隔离执行</text>
+
+  <rect x="262" y="160" width="220" height="52" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="372" y="181" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Worker B（内部可嵌 Subagent）</text>
+  <text x="372" y="200" text-anchor="middle" font-size="10.5" fill="var(--muted)">同 Thread 共享冲突通知</text>
+
+  <line x1="522" y1="179" x2="498" y2="179" stroke="var(--muted)" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-ds-m)"/>
+
+  <rect x="522" y="134" width="142" height="90" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+  <text x="593" y="159" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">外置 Watchdog</text>
+  <text x="593" y="179" text-anchor="middle" font-size="10.5" fill="var(--muted)">独立控制回路</text>
+  <text x="593" y="198" text-anchor="middle" font-size="10.5" fill="var(--muted)">巡检故障与任务偏航</text>
+
+  <line x1="173" y1="224" x2="173" y2="254" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-ds-m)"/>
+  <text x="183" y="244" text-anchor="start" font-size="10.5" fill="var(--muted)">远程执行命令</text>
+
+  <line x1="420" y1="224" x2="420" y2="254" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-ds-m)"/>
+  <text x="410" y="244" text-anchor="end" font-size="10.5" fill="var(--muted)">读写状态与按需召回</text>
+
+  <rect x="16" y="258" width="314" height="48" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+  <text x="173" y="278" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">端侧轻量 daemon（BYOM / 托管容器）</text>
+  <text x="173" y="296" text-anchor="middle" font-size="10.5" fill="var(--muted)">重状态环境留原地 · 云端 Loop 跨设备按需调用</text>
+
+  <rect x="350" y="258" width="314" height="48" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="507" y="278" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">持久化状态库（DB · Inline &amp; Spill 引用图）</text>
+  <text x="507" y="296" text-anchor="middle" font-size="10.5" fill="var(--muted)">云端无状态 Loop 读写 · 跨渠道链式召回历史</text>
+</svg>
+<figcaption>DeepSeek Super-agent 双层架构：Router 维护全局交互连续性与冷启动分派，已订阅 Thread 直通隔离 Worker，结论回传 Router 统一回复，外置 Watchdog 防偏航。</figcaption>
+</figure>
+<ul>
+  <li><strong>架构强制分工，不靠 Prompt 求模型自觉委派</strong>：Router 常驻承接全部人机交互并充当全局定序点（Sequence Point，统一交互与状态顺序），但设计上不直接执行具体任务（甚至不配备 Bash），仅需较轻量模型；隔离 Worker 配强模型与完整工具专注单任务（内部可再嵌 Subagent 或 Agent Team），且不直接对人回复。DeepSeek 用合成群聊与 GitHub CI 消息流做了初步消融实验（单次约 300 条消息含约 20 条真实工作请求，编码由耗时模拟工具替代，各跑 5 次）：单 Session + Subagent 在中性提示下<strong>5 次运行 0 次调用 Subagent</strong>，主会话持续被新消息打断，p95 完成时间达 <strong>29.5 分钟</strong>；改为「优先委派」提示后仍有 1/5 次因模型觉得任务「很小」亲自执行形成长尾；Super-agent 靠架构强制分工把完成时间压到 <strong>p50 12.4 分钟、p95 15.7 分钟</strong>。</li>
+  <li><strong>Fast/Slow Path 过滤、Thread 订阅直通与自动批处理</strong>：为避免单 Router 成为瓶颈，先由确定性代码白名单在调用模型前滤除噪音，再由语义层判断是否行动；任务分派后由 Worker 订阅对应 Thread（同一 PR、IM 话题或邮件串，支持多对多订阅以便共享冲突事件），后续消息由程序直通 Worker 绕过 Router——消融显示去掉直通虽不影响完成速度，但 Router 决策数增约 <strong>30%</strong>、缓存读取（cached-read）token 总量从 <strong>2,323 万增至 3,177 万（+37%）</strong>。在批处理压测（Router 跑真实模型、Worker 为模拟）中，当需决策的 Trigger 到达速率从每分钟约 1 条升至约 40 条时，Router 自动合并积压事件，平均 batch 从 1.0 升至 2.8，借 prefill 并行单次请求耗时仅从 2.5s 增至 3.9s，单次决策分摊推理时间反从 <strong>6.4s 降至 1.6s</strong>。</li>
+  <li><strong>上下文缓存化、全双工异步与 Watchdog 巡检</strong>：将有限窗口当作 Cache 维护——把紧密关联的对象 ID 与相邻摘要 <strong>Inline</strong> 进当前窗口，超长正文 <strong>Spill</strong> 到窗口外按需续读，并在跨渠道回溯旧任务时顺着 ID 引用图做多跳<strong>链式召回（Chain of Recall）</strong>；将耗时操作改为异步 <code>start()</code> / <code>stop()</code> 解除前台阻塞，配合<strong>推测执行</strong>（Speculative Execution，后台先静默尝试复现修复，有把握再交付）与外置 <strong>Watchdog Session</strong> 定时巡检基础设施故障与任务偏航。底层将无状态 Agent Loop 放云端、持久化会话入库、端侧仅留轻量 daemon 接入用户本机环境（BYOM）。</li>
+</ul>
+<p>把两套实战放在一起看，分工非常清晰：Anthropic 的 Orchestrator-Worker 是<strong>单任务内的高密度扇出协作</strong>，允许强耦合汇总；DeepSeek 的 Router-Worker 则是<strong>跨任务常驻并发路由</strong>，默认各 Worker 独立推进、仅通过共享 Thread 订阅或 Router 轻量中转处理交集——而且 Worker 内部完全可以再嵌套一层 Orchestrator-Worker。</p>
+
+<h2>跨越组织与框架边界：Google A2A 与多 Agent 选型边界</h2>
+<p>DeepSeek 在开放问题 8.3 节指出了单实例编排的天然天花板：前述所有应用内模式（<code>Agents as tools</code>、<code>Handoffs</code>、Orchestrator-Worker、单实例 Router-Worker）都默认参与者在同一信任域内共享编排状态、消息历史或引用图。一旦场景跨出个人与单团队——比如采购 Agent 调用外部供应商的履约 Agent，或 HR 招聘 Agent 跨平台协同候选人筛选、面试排期与背调 Agent——不同厂商、不同框架的 Agent <strong>彼此不共享内存、工具与上下文</strong>，也无法安全地把各自塞进同一进程或降级成普通函数。</p>
+<p id="a2a-protocol" class="concept-target">Google 在 2025 年 4 月联合 50 余家企业与服务商发布的开放协议 <strong>Agent2Agent（A2A）</strong> 正是用来补齐这层跨边界互操作（随后已捐赠给 Linux Foundation 保持中立治理）。协议基于 HTTP、SSE 与 JSON-RPC 构建，认证方案对齐 OpenAPI，允许 Client Agent 发现并委托 Remote Agent 协同推进任务，而不必把具备独立决策与长周期状态的远程 Agent 硬压缩成普通工具。</p>
+<p id="a2a-vs-mcp" class="concept-target">A2A 明确定位于与 <strong>MCP</strong> 互补：MCP 解决「单个 Agent 如何发现并连接外部工具与数据源」，A2A 解决「跨框架、跨组织的 Agent 之间如何互通协作」。A2A 协议核心由四项能力构成：</p>
+<ul>
+  <li><strong>能力发现（Agent Card）</strong>：每个远程 Agent 用标准 JSON 格式的 Agent Card 声明自身能力、接口与鉴权要求，供 Client Agent 筛选最合适的协作对象。</li>
+  <li><strong>带生命周期的任务管理（Task 与 Artifact）</strong>：协作围绕协议定义的 <code>Task</code> 对象推进，既支持即时返回，也支持持续数小时乃至数天、包含人工介入的长周期异步任务，双方通过 SSE 推送或轮询同步状态，最终产出封装为 <code>Artifact</code>。</li>
+  <li><strong>上下文协作（Message）</strong>：双方通过消息交换上下文、指令、回复与状态更新，维持跨轮次协作而不暴露各自内部内存。</li>
+  <li><strong>多模态与交互协商（Part）</strong>：每条消息由带显式内容类型的 <code>Part</code> 组成，支持音频与视频流，并按客户端能力协商 UI 形态（如 iframe、表单或视频组件）。</li>
+</ul>
+
+<p>把应用内编排与跨组织协议收束到同一套选型尺子上，上线前须核对四条边界：</p>
 <div class="callout">
-  <p class="callout-title">工程边界与适用前提</p>
+  <p class="callout-title">多 Agent 编排选型清单与证据边界</p>
   <ul>
-    <li><strong>不适合强共享上下文与高依赖任务</strong>：原文明确指出，多数编码任务难以像宽搜一样拆成独立分支，且模型目前不擅长实时互相协调与动态分工。</li>
-    <li><strong>同步批处理瓶颈</strong>：Lead 目前同步等待整批 Subagent 全部返回才能推进，既无法中途纠偏，也易被单个慢长尾拖垮整轮耗时；异步化虽能提速，但会引入状态一致性与错误传播复杂度。</li>
-    <li><strong>评测与成本口径</strong>：+90.2% 来自偏向宽搜并行的内部研究评测（Opus 4 + Sonnet 4 对比单 Opus 4），80% 方差归因来自 BrowseComp；原文给出约 15× token 倍数，但未公开端到端单次金额成本与失败重试放大系数。</li>
+    <li><strong>先停在最简形态，按契约与 ROI 逐级升级</strong>：能用单 Agent（配按需工具与 Skills）或固定 Workflow 解决的问题不要强拆多 Agent；Anthropic 在 2024 年 12 月原文顶部也已加注提示工具与运行时生态持续演进（指向托管 Runtime），强模型升级往往能直接撤掉一层静态编排。</li>
+    <li><strong>区分「只读并行检索」与「并发写入」的分水岭</strong>：Anthropic +90.2% 实测来自偏向广度并行的内部研究评测（Opus 4 + Sonnet 4 对比单 Opus 4），80% 方差归因来自 BrowseComp；对强共享上下文与高依赖写入任务，盲目并行仍易引发冲突。</li>
+    <li><strong>看清原型实验口径与扩展边界</strong>：DeepSeek 的 12.4 / 15.7 分钟与 +37% 缓存读取 token 数据来自合成消息流与耗时模拟工具（衡量调度协作延迟而非真实编码质量），其开源仓库亦明示仅为研究原型；超出小团队规模后的单 Router 水平切分与长期记忆（原文 8.1 节），以及云端 Loop 连端侧 daemon 的跨设备信任与本地凭据隔离（8.4 节），在生产落地前均须补齐。</li>
+    <li><strong>按共享边界选通信层</strong>：同应用内按回复权归属选 <code>Agents as tools</code> vs <code>Handoffs</code>，并用外存旁路或消息直转消除 Supervisor 中转复述损耗；多任务并发用架构强制解耦 Router / Worker；跨团队、跨厂商且不共享上下文时再引入 A2A。</li>
   </ul>
 </div>
+
+<a class="related-post" href="./multi-agent-antipatterns.html"><small>站内镜像阅读 · Cognition / LangChain / Google Cloud 反模式实证</small><strong>多 Agent 反模式与工程护栏</strong></a>
+
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>业界反方与收敛</strong>：就在 Anthropic 发文前一天，Devin 团队 Cognition 撰文 <a href="https://cognition.com/blog/dont-build-multi-agents">Don't Build Multi-Agents</a>（2025-06），直指并行 Subagent 因上下文割裂与隐含决策冲突极易脆弱；10 个月后 Cognition 在 <a href="https://cognition.com/blog/multi-agents-working">Multi-Agents: What's Actually Working</a>（2026-04）给出更精确的实证分界——并行写入的 swarm 依然难落地，跑通的是「多 Agent 只读并行探索 + 单线程汇总/写入」的 map-reduce 模式，恰好解释了为何 Anthropic 的只读 Research 收益显著而编码写入仍受限。</li>
-    <li><strong>站内对照</strong>：对比单 Agent 侧用严格前缀缓存保线性开销的 <a href="./codex-agent-loop.html">Codex</a>，以及把事件日志外置云端解耦算力与状态的 <a href="./agent-runtime.html">Managed Agents</a>——多 Agent 研究系统是用多份独立窗口并行换召回，再靠外部 Memory、Checkpoint 与 Rainbow Deployments 补齐可靠性。</li>
+    <li><strong>站内专题对照</strong>：单任务跨会话交接与独立验收见 <a href="./long-running-harness.html">长周期任务的 Agent 脚手架</a>；底层能力见 <a href="./agent-tool-use.html">大规模场景下的 Agent 工具调用</a>（MCP）、<a href="./context-engineering.html">Agent 上下文工程</a>、<a href="./agent-runtime.html">Agent Runtime 的解耦设计</a>（云端无状态托管对比 DeepSeek BYOM）、<a href="./always-on-agents.html">常驻型 Agent 架构设计</a>及 <a href="./agent-security-auth.html">模型之外的 Agent 安全边界</a>（呼应 DeepSeek 8.4 节凭据与安全挑战）。</li>
   </ul>
 </blockquote>
-<p>原文链接（2025-06）· <a href="https://www.anthropic.com/research/multi-agent-research-system">How we built our multi-agent research system</a></p>
+
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/building-effective-agents">Building effective agents</a><span>（2024-12）</span></li>
+    <li>Google · <a href="https://developers.googleblog.com/a2a-a-new-era-of-agent-interoperability/">Announcing the Agent2Agent Protocol (A2A)</a><span>（2025-04）</span></li>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/multi-agent-research-system">How we built our multi-agent research system</a><span>（2025-06）</span></li>
+    <li>Anthropic · <a href="https://claude.com/resources/guides/building-effective-ai-agents/common-architecture-patterns">Common architecture patterns</a><span>（2025-12）</span></li>
+    <li>DeepSeek · <a href="https://www.bilibili.com/opus/1265361021143351318">Super-agent 设计探索：迈向更自主的 Agent 系统</a><span>（2026-10）</span></li>
+    <li>OpenAI · <a href="https://developers.openai.com/api/docs/guides/agents/orchestration">Orchestration and handoffs</a><span>（2026-12）</span></li>
+  </ul>
+</div>

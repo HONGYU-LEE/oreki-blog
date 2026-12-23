@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 安全边界：模型与执行环境之外的纵深防护","date":"2026-12-22","category":"Agent Infra","tags":["Security","Sandbox","MCP"],"sources":["Vercel","OpenAI","Anthropic","Cloudflare"],"description":"单靠安全训练与内核隔离守不住越权和数据外泄，须叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关。"}
+{"title":"模型之外的 Agent 安全边界","date":"2026-12-22","category":"Agent Infra","tags":["Security","Sandbox","MCP"],"sources":["Vercel","OpenAI","Anthropic","Cloudflare"],"description":"单靠安全训练与内核隔离守不住越权和数据外泄，须叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：给 Agent 配上容器或 microVM 后，进程与内核隔离只拦住了主机逃逸，拦不住模型在合法权限内删分支、传密钥或被外部网页诱导外泄数据。Vercel、OpenAI、Anthropic 与 Cloudflare 在 2026 年先后公开的五份工程实践中，分别围绕出口拦截、自动动作审批、边界外凭证托管与 MCP 网关治理给出了落地路径，补齐了执行隔离之外的系统安全控制面。</p>
@@ -226,12 +226,12 @@
   </ul>
 </div>
 
-<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</strong></a>
+<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 隔离模型选型</strong></a>
 
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>站内安全与架构分工</strong>：执行层进程与内核隔离见上方关联阅读；启动与工作区预热延迟见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；工具数量过多时的按需发现、用代码化执行避免海量中间结果进入上下文及「私有数据 + 不可信内容 + 对外发送」风险提示见 <a href="./agent-tool-use.html">Agent 工具调用：按需发现与代码化执行</a>；后台无人值守场景下如何将权限层（外部凭证代理、分类器）与非阻塞人工审批挂起接入休眠唤醒循环，见 <a href="./always-on-agents.html">常驻型 Agent 架构：事件驱动唤醒与外围持久化</a>。</li>
+    <li><strong>站内安全与架构分工</strong>：执行层进程与内核隔离见上方关联阅读；启动与工作区预热延迟见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化</a>；工具数量过多时的按需发现、用代码化执行避免海量中间结果进入上下文及「私有数据 + 不可信内容 + 对外发送」风险提示见 <a href="./agent-tool-use.html">大规模场景下的 Agent 工具调用</a>；后台无人值守场景下如何将权限层（外部凭证代理、分类器）与非阻塞人工审批挂起接入休眠唤醒循环，见 <a href="./always-on-agents.html">常驻型 Agent 架构设计</a>。</li>
   </ul>
 </blockquote>
 

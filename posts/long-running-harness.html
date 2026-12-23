@@ -1,5 +1,5 @@
 <!--
-{"title":"长周期 Agent 脚手架：跨会话任务交接与独立验收","date":"2026-12-17","category":"Agent Infra","tags":["Harness","Multi-Agent"],"sources":["Anthropic"],"description":"用功能清单交接未完成的工作，再让独立评审按用户路径复测，找出开发者自测时遗漏的缺陷。"}
+{"title":"长周期任务的 Agent 脚手架","date":"2026-12-17","category":"Agent Infra","tags":["Harness","Multi-Agent"],"sources":["Anthropic"],"description":"用功能清单交接未完成的工作，再让独立评审按用户路径复测，找出开发者自测时遗漏的缺陷。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：Anthropic Labs 连续两期实验探索让 Claude 自主运行数小时、从几句话需求交付可用全栈应用——从单 Agent 跨会话交接演进到多 Agent 独立验收，并随模型代际升级逐项检验哪些脚手架仍不可或缺。</p>
@@ -91,7 +91,7 @@
   <p><strong>延伸视角</strong></p>
   <ul>
     <li><strong>评审粒度拆分</strong>：<a href="https://cursor.com/blog/scaling-agents">Cursor 的并行编码实验</a>也在每轮末尾安排了 Judge Agent，但它负责判断整个项目是否继续迭代、并在下轮清窗重开，说明「全局推进决策」与「单项功能验收」可以分开。</li>
-    <li><strong>站内对照</strong>：关于长程任务里压缩、外置笔记与子 Agent 隔离的一般权衡，可对照 <a href="./context-engineering.html">Agent 上下文工程：有限注意力预算下的信息管理</a>。</li>
+    <li><strong>站内对照</strong>：关于长程任务里压缩、外置笔记与子 Agent 隔离的一般权衡，可对照 <a href="./context-engineering.html">Agent 上下文工程</a>。</li>
   </ul>
 </blockquote>
 

@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 工具调用：按需发现与代码化执行","date":"2026-12-17","category":"Agent Infra","tags":["Tool Use","MCP"],"sources":["Anthropic","Cloudflare"],"description":"高频流程封装成工具，临时组合交给代码处理，只把模型下一步决策需要的结果送回上下文。"}
+{"title":"大规模场景下的 Agent 工具调用","date":"2026-12-17","category":"Agent Infra","tags":["Tool Use","MCP"],"sources":["Anthropic","Cloudflare"],"description":"高频流程封装成工具，临时组合交给代码处理，只把模型下一步决策需要的结果送回上下文。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：Agent 接入数十个 MCP 服务后，工具定义前置占窗、中间返回值持续膨胀成为普遍瓶颈；Anthropic 在 Claude Developer Platform 上推出高阶工具调用能力，Cloudflare 则依托 Workers 提出 Code Mode，两条路线共同收敛到「按需发现 + 代码化执行」。</p>
@@ -94,7 +94,7 @@
   <p><strong>延伸视角</strong></p>
   <ul>
     <li><strong>安全边界</strong>：<a href="https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/">Simon Willison 对提示注入风险的分析</a>提醒同时检查「私有数据、不可信内容与对外发送」三要素。放回差旅场景，即使程序不能直接联网，已授权的发信或工单工具仍可能成为数据出口。</li>
-    <li><strong>站内对照</strong>：Cloudflare 将 Code Mode 落地在 Project Think 的 Dynamic Worker 阶梯上（详见 <a href="./project-think.html">基于 Actor 的 Agent Runtime：休眠调度与分级执行</a>）；单 Agent 如何靠只追加守住前缀缓存，可对照 <a href="./codex-agent-loop.html">无状态 Agent Loop：Prompt 分层结构与前缀缓存</a>。</li>
+    <li><strong>站内对照</strong>：Cloudflare 将 Code Mode 落地在 Project Think 的 Dynamic Worker 阶梯上（详见 <a href="./project-think.html">基于 Actor 模型的 Agent Runtime</a>）；单 Agent 如何靠只追加守住前缀缓存，可对照 <a href="./codex-agent-loop.html">无状态 Agent Loop 与前缀缓存</a>。</li>
   </ul>
 </blockquote>
 

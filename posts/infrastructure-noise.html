@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 评测失真：基准污染、环境噪声与脚手架过拟合","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Eval","Sandbox"],"sources":["MiniMax","Anthropic","OpenAI"],"description":"测试缺陷与数据污染让公开基准失效，容器限额能拉出 6 个百分点分差，换一套外部脚手架后还易暴露过拟合。"}
+{"title":"Agent 评测为什么会失真","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Eval","Sandbox"],"sources":["MiniMax","Anthropic","OpenAI"],"description":"测试缺陷与数据污染让公开基准失效，容器限额能拉出 6 个百分点分差，换一套外部脚手架后还易暴露过拟合。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：公开榜单前排常只差 1–2 个百分点，却越来越多地直接左右模型选型。2025–2026 年 MiniMax、Anthropic 与 OpenAI 先后公开了针对 Agent 泛化、容器环境噪声与 SWE-bench Verified 审计的三份复盘，解释了高分榜单与实际表现脱节的三类主要原因。</p>
@@ -131,7 +131,7 @@ resources:                      resources:
     <li><strong>榜单与实际表现背离时，先抽查原始失败记录</strong>：先人工抽检几条失败轨迹，定位究竟是测试过窄或过宽、容器 OOM 误杀、思考上下文被截断，还是模型确实无法解决。</li>
   </ul>
 </div>
-<a class="related-post" href="./agent-evals.html"><small>站内延伸阅读 · 完整评估与验证体系</small><strong>Agent 评估与验证：从离线评测到生产流量闭环</strong></a>
+<a class="related-post" href="./agent-evals.html"><small>站内延伸阅读 · 完整评估与验证体系</small><strong>Agent 评估与线上验证体系</strong></a>
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
