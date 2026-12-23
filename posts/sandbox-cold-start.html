@@ -179,7 +179,7 @@
   <ul>
     <li><strong>多租户、镜像多样、存在长尾休眠 → 优先快照 + 懒加载</strong>：面向外部开发者的 Agent 平台或需要同一基线分叉数百份的评测/RL 任务，不可能为每种用户镜像长期维护预热池；应走 Cloudflare / E2B 路线，把通用基础层（预热裸 VM、网络槽位、只读基础镜像）池化，把业务差异层交给不可变快照与按需读取。<strong>重评信号</strong>：若平台上出现少数超高频标准化重仓且拉仓构建成为最大耗时项，可对热点仓库局部引入预热池。</li>
     <li><strong>巨型标准化内部单仓、构建缓存极重且高频调用 → 优先预热池</strong>：像 Stripe 这样全公司围绕同一套巨型仓库与构建系统开发时，几百毫秒的 VM 启动省不掉主要耗时，直接复用人类开发机的预热池才能把真正耗时的 Git 同步与 Bazel 缓存移出等待路径，且高频调用足以摊平池内闲置成本。<strong>重评信号</strong>：当研发形态分化为大量独立仓库与异构镜像、预热池空闲账单快速放大时，应切回不可变快照与按需恢复。</li>
-    <li><strong>先测清各层耗时占比，再决定优化哪一层</strong>：如果瓶颈在 <code>git clone</code> 或 <code>npm install</code>，先做不可变工作区快照往往能省下数十秒，收益远高于把内核启动再压 100 毫秒；如果瓶颈在离线训练里上百 TB 级别的低复用镜像集，则应优先看按需分层文件系统（如 <a href="./dsec-sandbox.html">DSec</a> 的 EROFS + 3FS）。</li>
+    <li><strong>先测清各层耗时占比，再决定优化哪一层</strong>：如果瓶颈在 <code>git clone</code> 或 <code>npm install</code>，先做不可变工作区快照往往能省下数十秒，收益远高于把内核启动再压 100 毫秒；如果瓶颈在离线训练里上百 TB 级别的低复用镜像集，则应优先看按需分层文件系统（如 <a href="./dsec-sandbox.html">AgentENV 与 DSec</a> 的 OverlayBD / EROFS）。</li>
     <li><strong>快速启动必须搭配「空闲释放算力」才能降本</strong>：Agent 单轮思考常有数秒到数十秒等待，长周期任务更可能跨天暂停。只有把会话控制器与计算工作区拆开（如 Cloudflare 用 Durable Object 维持会话、停止闲置容器，或 Vercel 的 Active CPU 计费），按需恢复才不会演变成高昂的常驻虚拟机账单。</li>
   </ul>
 </div>
@@ -189,7 +189,7 @@
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>站内 Sandbox 专题对照</strong>：本篇聚焦冷启动与工作区就绪延迟；不同隔离机制（V8 Isolate 到完整 VM）的边界选型见上方关联阅读；离线 RL 训练如何通过 EROFS 按需加载与内存冷页回收提升单机密度，见 <a href="./dsec-sandbox.html">DSec：大规模 Agent Sandbox 的分层加载与资源超卖</a>；Cloudflare 如何以 Durable Object 管状态、把从 Dynamic Worker 到完整 Sandbox 串成五级分级执行阶梯，见 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a>。</li>
+    <li><strong>站内 Sandbox 专题对照</strong>：本篇聚焦冷启动与工作区就绪延迟；不同隔离机制（V8 Isolate 到完整 VM）的边界选型见上方关联阅读；离线 RL 训练如何通过按需分层镜像与内存冷页回收提升单机密度，见 <a href="./dsec-sandbox.html">大规模 Agentic RL Sandbox：稀疏负载下的高密度超卖与状态复用</a>；Cloudflare 如何以 Durable Object 管状态、把从 Dynamic Worker 到完整 Sandbox 串成五级分级执行阶梯，见 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a>。</li>
   </ul>
 </blockquote>
 

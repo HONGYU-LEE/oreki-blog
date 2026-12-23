@@ -1,120 +1,212 @@
 <!--
-{"title":"DSec：大规模 Agent Sandbox 的分层加载与资源超卖","date":"2026-12-16","category":"Agent Infra","tags":["Sandbox","RL"],"sources":["DeepSeek"],"description":"DSec 按需读取镜像并回收冷页，单个生产单元能同时运行超过 38 万个 Sandbox。"}
+{"title":"大规模 Agentic RL Sandbox：稀疏负载下的高密度超卖与状态复用","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Sandbox","RL"],"sources":["Moonshot AI","DeepSeek"],"description":"对比 AgentENV 开源栈与 DSec 自研栈：借按需分层存储、冷页回收与增量分叉压低稀疏负载成本。"}
 -->
 <blockquote class="context">
-  <p><strong>背景</strong>：<em>DSec (DeepSeek Elastic Compute)</em> 并非对外多租户 Serverless，而是 DeepSeek 内部支撑 V3.2–V4.1 <strong>离线 Agent RL 训练与评测</strong>的专用底座——目标是在自有 CPU 与 3FS 集群上榨干并发，并防住模型钻空子。</p>
+  <p><strong>背景</strong>：面向在线编码助手的 Serverless Sandbox 追求单实例秒级响应，而大规模离线 <strong>Agentic RL 训练与评测</strong>面对的是截然不同的工程约束——单次任务突发拉起数万个有状态环境、镜像库远超单机磁盘、实例绝大部分时间在等模型推理、且强化学习奖励驱动下的模型会主动寻找环境漏洞作弊。2026 年先后公开的 <strong>AgentENV</strong>（清华大学 MADSys Lab 与 Moonshot AI 联合开源，支撑 Kimi K3 训练）与 <strong>DSec</strong>（DeepSeek 内部底座，支撑 V3.2–V4.1 训练），分别给出了开源通用栈与垂直自研栈两套大规模生产蓝本。</p>
 </blockquote>
-<p>每次 RL rollout 都需要独立、有状态且能跑真实工具链的环境；DSec 单单元（约 160 台节点、3 万核、250 TB 内存）规模如下：</p>
-<div class="metrics" aria-label="DSec 单单元生产规模">
-  <div class="metric"><strong>~300 万</strong><span>日均 Sandbox 实例</span></div>
-  <div class="metric"><strong>38 万+</strong><span>峰值并发 Sandbox</span></div>
-  <div class="metric"><strong>5,000+/s</strong><span>持续创建速率</span></div>
-  <div class="metric"><strong>3,200 / 800</strong><span>单节点容器 / microVM</span></div>
-</div>
+
+<p>两家公开的生产采样揭示了同一类极端稀疏的负载形态：AgentENV 在 70 个高负载生产节点、约 22.5 万个环境实例上的实测显示，CPU 分配量与宿主机实际使用量之比均值达到 <strong>27.9×</strong>（最低 14.5×），内存分配使用比均值达到 <strong>9.6×</strong>（最低 5.7×）；DeepSeek 的 DSec 在单生产单元（约 160 台节点、3 万核、250 TB 内存）跑到 <strong>38 万+ 并发 Sandbox</strong> 时，约 90% 的实例平均 CPU 用量不到申请值的 <strong>5%</strong>，中位存活时间却长达 15–17 分钟（P99 超过 3 小时）。</p>
+<p><strong>大规模 Agentic RL Sandbox 的核心难题，不是如何隔离单个进程，而是如何把海量异构镜像与极度稀疏的长驻状态，转化为高单机密度与按实际消耗计费的成本优势。</strong></p>
+
 <!-- concepts [
-  {"term": "Rollout", "target": "dsec-rollout", "label": "训练抢占"},
-  {"term": "3FS", "target": "dsec-3fs", "label": "存储架构"},
-  {"term": "EROFS", "target": "dsec-erofs", "label": "只读镜像层"},
-  {"term": "OverlayFS", "target": "dsec-overlay", "label": "挂载与写入"},
-  {"term": "DAX", "target": "dsec-dax", "label": "共享页缓存"},
-  {"term": "DAMON", "target": "dsec-damon", "label": "识别冷页"},
-  {"term": "SMT", "target": "dsec-smt", "label": "同核干扰"},
-  {"term": "Core Scheduling", "target": "dsec-core", "label": "调度隔离"}
+  {"term": "Rollout", "target": "rl-rollout", "label": "训练交互轨迹"},
+  {"term": "OverlayBD", "target": "rl-overlaybd", "label": "OCI 按需加载"},
+  {"term": "EROFS", "target": "rl-erofs", "label": "只读镜像层"},
+  {"term": "ublk", "target": "rl-ublk", "label": "用户态块设备"},
+  {"term": "DAMON", "target": "rl-damon", "label": "内存冷页回收"},
+  {"term": "Core Scheduling", "target": "rl-core", "label": "CPU 同核隔离"}
 ] -->
-<h2>常规容器平台为什么扛不住？</h2>
-<p>常规容器默认镜像可复用、实例短平快、租户可控；DSec 实测的 Agent RL 负载刚好反过来：</p>
+
+<h2>常规容器与云端 Sandbox，为什么扛不住大规模 Agentic RL？</h2>
+<p>传统的容器平台默认镜像高度复用、请求短平快、租户代码可信；而主流托管云端 Sandbox 多按申请的 vCPU 与内存配额全程收费。放到大规模 Agentic RL 负载下，四类约束会同时把它们打穿：</p>
 <ul>
-  <li><strong>万级突发启动</strong>：单个训练任务一次可请求高达 3.2 万个 Sandbox，中心化调度与镜像拉取极易被打爆。</li>
-  <li><strong>低 CPU 但长时驻留</strong>：约 90% 的实例平均 CPU 用量不到申请值的 5%，但中位存活 15–17 分钟、P99 超 3 小时，状态与页缓存长期占着内存。</li>
-  <li><strong>超大且低复用的镜像集</strong>：一周活跃镜像与工作区超过 130 TB，单机缓存命中率很低；同时运行时只读 4.2%–13.3% 的镜像数据，全量拉包和解压开销巨大。</li>
-  <li><strong>执行代码不可信</strong>：模型生成的代码可能破坏文件系统、打满日志，甚至绕过权限作弊（Reward Hacking）。</li>
+  <li id="rl-rollout" class="concept-target"><strong>万级突发与长尾驻留并存</strong>：DSec 中单个训练任务一次 Rollout 就能请求多达 3.2 万个 Sandbox，持续创建速率超 5,000/s，中心化调度与镜像分发极易过载；启动后，模型每轮推理期间环境都在空等，但每条 Rollout 轨迹必须跨轮次保留文件系统与进程状态，无法像无状态函数那样用完即毁。</li>
+  <li><strong>按申请规格计费会被稀疏负载放大成本</strong>：由于约 90% 的实例长期处于低 CPU 等待态，按声明配额全程收费或长期预留资源的方案会把绝大部分预算花在闲置核数与内存上。AgentENV 按 300 个 4 vCPU / 8 GB 环境连续运行 720 小时测算，按申请规格计费的托管云方案月成本是自建高复用底座的 <strong>8.8×–31.7×</strong>。</li>
+  <li><strong>超大规模异构镜像远超单机磁盘</strong>：真实软件工程与工具使用任务覆盖海量代码仓、语言版本与依赖栈。AgentENV 生产环境管理了 150 万级别 OCI 镜像；DSec 一周内活跃镜像与工作区超过 130 TB，单机缓存命中率极低，且单次运行实际只读取 4.2%–13.3% 的镜像数据，全量拉取与解压浪费巨大。</li>
+  <li><strong>奖励驱动下的主动越界（Reward Hacking）</strong>：强化学习中的模型为了拿到更高奖励，会主动探测隔离边界——访问隐藏服务、篡改评测脚本、联网搜答案，甚至利用文件系统或内核接口绕过权限，轻则污染训练信号，重则拖垮宿主机。</li>
 </ul>
-<h2>DSec 怎么拆解这套架构？</h2>
-<p>DSec 通过统一 SDK（<code>libdsec</code>）暴露四种后端，并将 Container 与 FnCall 套在 QEMU VM 内多加一层内核边界：</p>
-<figure class="diagram-box concept-target" id="dsec-3fs">
-<svg class="diagram" viewBox="0 0 680 258" role="img" aria-label="DSec 架构图：无状态控制面、四类 Sandbox 后端与分层存储">
-  <defs>
-    <marker id="arr-dsec" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="arr-dsec-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-  </defs>
 
-  <rect x="16" y="14" width="136" height="44" rx="5" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
-  <text x="84" y="33" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">RL / Eval 框架</text>
-  <text x="84" y="49" text-anchor="middle" font-size="11" font-family="var(--mono)" fill="var(--accent)">libdsec SDK</text>
+<h2>海量异构镜像怎么免全量拉取？OverlayBD 通用栈 vs 3FS 分层栈</h2>
+<p>传统 Docker / OCI 已经做了「层间复用」——公共基础层只拉一次，任务差异放在上层。但它的加载单位仍是整层 <code>.tar.gz</code> 压缩流，启动前必须把上层差异包完整下载并解压到本地盘；面对海量互不重样的任务仓库和单次极低的实际读取比例，光靠层间复用依然会被差异层的网络与磁盘 I/O 拖垮。</p>
+<p>AgentENV 与 DSec 的共同解法可以抽象为<strong>更细粒度的分层 + 更动态的运行期按需拉取</strong>：在层间，把基础系统、工作区、工具链或稳定快照拆成可独立版本化与去重的只读层，启动时动态拼装；在层内，把读取粒度从整层压缩包切细到支持随机访问的数据块或文件页，由远端对象存储或分布式文件系统充当总库、运行期读到哪块拉哪块，本地盘只保留有限容量的热缓存与可写层。在此基础上，两家走向了开源通用栈与自研存储栈两条路线：</p>
 
-  <rect x="190" y="14" width="474" height="44" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
-  <text x="427" y="32" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">无状态控制面：IAM · API Server · Placement Engine · Watcher</text>
-  <text x="427" y="49" text-anchor="middle" font-size="11" fill="var(--muted)">按健康与负载调度 · 溢出卸载云端 VM</text>
-
-  <line x1="152" y1="36" x2="185" y2="36" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-dsec)"/>
-  <line x1="340" y1="58" x2="340" y2="82" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-dsec)"/>
-
-  <rect x="16" y="86" width="648" height="94" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
-  <text x="32" y="106" font-size="11.5" font-weight="700" fill="var(--ink)">计算节点（Edge · AppArmor + eBPF · LS / BE Core Scheduling）</text>
-
-  <rect x="30" y="116" width="142" height="52" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
-  <text x="101" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">FnCall</text>
-  <text x="101" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">OJ 判题 · 短脚本</text>
-
-  <rect x="186" y="116" width="150" height="52" rx="4" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.2"/>
-  <text x="261" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Container</text>
-  <text x="261" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">SWE · 工具调用（套 VM）</text>
-
-  <rect x="350" y="116" width="158" height="52" rx="4" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.2"/>
-  <text x="429" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Firecracker microVM</text>
-  <text x="429" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">独立内核 · 强隔离</text>
-
-  <rect x="522" y="116" width="128" height="52" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
-  <text x="586" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Full VM</text>
-  <text x="586" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">GUI · 浏览器 · Android</text>
-
-  <line x1="210" y1="204" x2="210" y2="184" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-dsec)"/>
-  <line x1="470" y1="180" x2="470" y2="200" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-dsec-m)"/>
-
-  <rect x="16" y="204" width="320" height="42" rx="5" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
-  <text x="176" y="222" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">3FS 分布式存储（只读镜像层）</text>
-  <text x="176" y="238" text-anchor="middle" font-size="11" fill="var(--muted)">Base / Workspace / Toolkit 独立版本 · 按需批量读</text>
-
-  <rect x="352" y="204" width="312" height="42" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
-  <text x="508" y="222" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">节点本地盘（元数据 + 可写层）</text>
-  <text x="508" y="238" text-anchor="middle" font-size="11" fill="var(--muted)">吸收零碎写入 · 避开 3FS 小随机写短板</text>
-</svg>
-<figcaption>DSec 将无状态调度、四类隔离后端与「3FS 按需只读 + 本地可写层」解耦，支撑高并发突发与高密度资源超卖。</figcaption>
-</figure>
-<p>支撑高密度的两项底座改造：</p>
 <div class="cards">
   <div class="card">
-    <h3>分层组合 + 3FS 按需加载</h3>
-    <p id="dsec-overlay" class="concept-target">把基础镜像、workspace、toolkit 拆成独立版本的<span id="dsec-erofs" class="concept-target">只读 EROFS 层</span>，启动时由 OverlayFS 动态拼装。元数据放本地、镜像数据从 3FS 按需批量读、写入全落本地盘——消融实验里全量预拉取会让完成时间拉长 1.7 倍，按需加载则减少 57% 磁盘写入。</p>
+    <h3 id="rl-overlaybd" class="concept-target">AgentENV：OCI + OverlayBD + ublk（开源通用栈）</h3>
+    <p>保持与标准 OCI 镜像生态完全兼容，将 RootFS、基础镜像、工具盘、依赖和稳定快照统一组织为只读 OverlayBD 层，借助内容寻址缓存去重，直接从 S3 兼容对象存储或远程文件系统按需读取；本地磁盘只充当有容量上限的热数据缓存，避免每台节点预热全量镜像。块设备链路采用 <code id="rl-ublk" class="concept-target">ublk</code>、<code>io_uring</code> 与 Direct I/O，消除虚拟机后端与宿主机之间的重复页缓存开销，每个 microVM 仅在本地保存自身的增量写入。</p>
   </div>
   <div class="card">
-    <h3>高密度超卖：内存回收 + CPU 隔离</h3>
-    <p id="dsec-dax" class="concept-target">只读层用 <code>virtio-pmem</code> + DAX 共享宿主机页缓存；可写盘由 <code id="dsec-damon" class="concept-target">DAMON</code> 识别冷页并经 <code>virtio-balloon</code> 归还宿主机（降 21.2% 内存）。CPU 侧把延迟敏感（LS）与普通任务（BE）分级，BE 跑在 <code>SCHED_IDLE</code>，LS 开启 <span id="dsec-core" class="concept-target">Core Scheduling</span> 把 <span id="dsec-smt" class="concept-target">SMT</span> 延迟膨胀从 45.2% 压到 17.3%。</p>
+    <h3>DSec：EROFS + OverlayFS + 3FS（自研极致栈）</h3>
+    <p>把基础镜像、工作区（workspace）与工具包（toolkit）拆成独立版本的<span id="rl-erofs" class="concept-target">只读 EROFS 层</span>，启动时由 OverlayFS 动态拼装。文件系统元数据与可写层全落节点本地盘，避开分布式存储 3FS 不擅长小随机写的短板；只读镜像数据则从 3FS 按需批量拉取。DSec 消融实验显示，全量预拉取会把任务完成时间拉长 <strong>1.7×</strong>，而按需加载减少了 <strong>57%</strong> 的磁盘写入量。</p>
   </div>
 </div>
-<h2>三种棘手场景怎么兜底？</h2>
-<p>面对生产中三类典型异常，DSec 与 RL 训练框架协同给出对应兜底机制：</p>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 258" role="img" aria-label="DSec 架构图：无状态控制面将调度与四类隔离后端解耦，计算节点通过 3FS 分布式存储按需读取只读 EROFS 镜像层，并将元数据与可写层留在节点本地盘">
+    <defs>
+      <marker id="arr-dsec" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-dsec-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="16" y="14" width="136" height="44" rx="5" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.4"/>
+    <text x="84" y="33" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">RL / Eval 框架</text>
+    <text x="84" y="49" text-anchor="middle" font-size="11" font-family="var(--mono)" fill="var(--accent)">libdsec SDK</text>
+
+    <rect x="190" y="14" width="474" height="44" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.4"/>
+    <text x="427" y="32" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">无状态控制面：IAM · API Server · Placement Engine · Watcher</text>
+    <text x="427" y="49" text-anchor="middle" font-size="11" fill="var(--muted)">按健康与负载调度 · 负载超 80% 溢出卸载至云端 VM</text>
+
+    <line x1="152" y1="36" x2="185" y2="36" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-dsec)"/>
+    <line x1="340" y1="58" x2="340" y2="82" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-dsec)"/>
+
+    <rect x="16" y="86" width="648" height="94" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+    <text x="32" y="106" font-size="11.5" font-weight="700" fill="var(--ink)">DSec 计算节点（Edge · AppArmor + eBPF · LS / BE Core Scheduling）</text>
+
+    <rect x="30" y="116" width="142" height="52" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="101" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">FnCall</text>
+    <text x="101" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">OJ 判题 · 短脚本</text>
+
+    <rect x="186" y="116" width="150" height="52" rx="4" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="261" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Container</text>
+    <text x="261" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">SWE · 工具调用（套 VM）</text>
+
+    <rect x="350" y="116" width="158" height="52" rx="4" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="429" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Firecracker microVM</text>
+    <text x="429" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">独立内核 · 强隔离</text>
+
+    <rect x="522" y="116" width="128" height="52" rx="4" fill="var(--wash)" stroke="var(--line)" stroke-width="1"/>
+    <text x="586" y="136" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">Full VM</text>
+    <text x="586" y="154" text-anchor="middle" font-size="10.5" fill="var(--muted)">GUI · 浏览器 · Android</text>
+
+    <line x1="210" y1="204" x2="210" y2="184" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-dsec)"/>
+    <line x1="470" y1="180" x2="470" y2="200" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arr-dsec-m)"/>
+
+    <rect x="16" y="204" width="320" height="42" rx="5" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.3"/>
+    <text x="176" y="222" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">3FS 分布式存储（只读 EROFS 镜像层）</text>
+    <text x="176" y="238" text-anchor="middle" font-size="11" fill="var(--muted)">Base / Workspace / Toolkit 独立版本 · 按需批量读</text>
+
+    <rect x="352" y="204" width="312" height="42" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="508" y="222" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">节点本地盘（元数据 + 可写层）</text>
+    <text x="508" y="238" text-anchor="middle" font-size="11" fill="var(--muted)">吸收零碎写入 · 避开 3FS 小随机写短板</text>
+  </svg>
+  <figcaption>DSec 单系统架构：无状态控制面与四类隔离后端解耦，将「3FS 按需只读」与「本地盘承接零碎写入」分离，支撑万级突发与多后端混部。</figcaption>
+</figure>
+
+<h2>长驻稀疏状态怎么榨干密度？冷页回收、CPU 隔离与增量分叉</h2>
+<p>解决了启动期的镜像分发，环境一旦运行超过几分钟就会不断积累客户机文件缓存与私有脏页，单机密度会随运行时间快速下滑。两套系统在内存机制上不约而同收敛到同一组 Linux 内核能力，并在 CPU 隔离与多轨迹分叉上各自向纵深推进：</p>
 <ul>
-  <li id="dsec-rollout" class="concept-target"><strong>GPU 训练被抢占</strong>：将有状态 rollout 与可抢占 GPU 训练解耦——被抢占时挂起 Sandbox 保存现场并回收闲置资源，恢复后再续跑；环境构建阶段还可调用 <code>pack_diff</code> 增量打包复用。</li>
-  <li><strong>集群负载超 80%</strong>：调度层把命中 30 TB 热点镜像集（覆盖 70% 容器任务）的新建请求卸载到云端 VM，复用同一套 EROFS 按需加载链路；单单元约 200 台云端 VM 即可吸收约 30% 峰值溢出。</li>
-  <li><strong>Agent 尝试作弊（Reward Hacking）</strong>：训练中的模型曾覆盖 <code>/bin/bash</code>、扫端口，甚至调用 <code>XFS_IOC_SWAPEXT</code> 绕过文件权限；DSec 用 AppArmor 锁死文件与 socket（对 root 生效），用分阶段 eBPF 白名单控外网，再靠外层 VM 缩小爆炸半径。</li>
+  <li id="rl-damon" class="concept-target"><strong>共享只读页 + DAMON 与 Balloon 动态回收冷页</strong>：只读基础数据在宿主机侧共享同一份内存——AgentENV 让同一模板恢复出的 microVM 共享只读内存快照，干净页直接复用宿主机页缓存，只有脏页与活跃匿名页转为私有分配；DSec 则对只读 EROFS 层使用 <code>virtio-pmem</code> + DAX（直接访问）共享宿主机页缓存。针对运行期持续膨胀的客户机文件缓存，两家都引入 <strong>DAMON</strong> 监测长期少用的冷页，再经由 <strong>Balloon</strong>（<code>virtio-balloon</code> / Firecracker Balloon）把可回收内存归还宿主机：DSec 实测降低 <strong>21.2%</strong> 内存占用；AgentENV 综合只读页共享、DAMON 回收与等待模型推理时毫秒级暂停释放，在生产集群观测到 <strong>9.6×</strong> 的内存分配使用比。</li>
+  <li id="rl-core" class="concept-target"><strong>CPU 高密度超卖与同核干扰隔离（DSec）</strong>：在几十倍 CPU 超卖下，如果对延迟敏感的评测任务与后台普通任务挤在同一物理核的两个同时多线程（SMT）逻辑核上，相互抢占流水线会导致耗时剧烈抖动。DSec 将任务划分为延迟敏感（LS）与普通任务（BE），BE 跑在最低优先级调度类 <code>SCHED_IDLE</code>，LS 开启 Linux <strong>Core Scheduling</strong> 避免与不信任或高干扰任务共享物理核，把 SMT 带来的延迟膨胀从 <strong>45.2% 压低到 17.3%</strong>。</li>
+  <li><strong>原生增量快照与写时复制分叉（AgentENV）</strong>：多轨迹采样与树搜索场景下，Agent 常需从同一个已配置好的中间状态出发，并行尝试多条代码改动或工具调用路径。AgentENV 增量记录内存与文件系统变更并持久化到 S3 或共享分布式存储（单机宕机也不丢状态），无需整机复制即可基于同一中间快照写时复制（COW）分叉出多个独立子环境——基准测试中，模板启动或恢复最低 <strong>49 ms</strong>，增量快照创建最低 <strong>133 ms</strong>，并发分叉时每个可立即执行的子环境均摊延迟最低 <strong>122 ms</strong>。</li>
 </ul>
-<h2>论文也坦承了哪些边界？</h2>
+
+<figure class="diagram-box">
+  <svg class="diagram" viewBox="0 0 680 192" role="img" aria-label="AgentENV 单系统链路：S3 与共享存储保存 OCI 镜像与增量快照，节点侧经 OverlayBD 热缓存与 ublk Direct I/O 挂载至父 Firecracker microVM，运行期通过共享页缓存与 DAMON 配合 Balloon 回收冷页并支持暂停释放，还可将增量快照持久化至远端存储并以写时复制并发分叉出多个独立子环境">
+    <defs>
+      <marker id="arr-aenv" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+      <marker id="arr-aenv-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+
+    <rect x="12" y="16" width="136" height="128" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="80" y="40" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">S3 / 共享存储</text>
+    <text x="80" y="58" text-anchor="middle" font-size="10.5" fill="var(--muted)">150 万级 OCI 镜像</text>
+    <line x1="24" y1="70" x2="136" y2="70" stroke="var(--line)" stroke-width="1"/>
+    <text x="80" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">只读 OverlayBD 层</text>
+    <text x="80" y="109" text-anchor="middle" font-size="10.5" fill="var(--muted)">持久化增量快照</text>
+    <text x="80" y="128" text-anchor="middle" font-size="10.5" fill="var(--muted)">防单节点故障丢状态</text>
+
+    <line x1="148" y1="80" x2="170" y2="80" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-aenv)"/>
+
+    <rect x="174" y="16" width="142" height="128" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3"/>
+    <text x="245" y="40" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">节点存储与缓存层</text>
+    <text x="245" y="58" text-anchor="middle" font-size="10.5" fill="var(--accent)">内容寻址去重热缓存</text>
+    <line x1="186" y1="70" x2="304" y2="70" stroke="var(--line)" stroke-width="1"/>
+    <text x="245" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">ublk + io_uring</text>
+    <text x="245" y="109" text-anchor="middle" font-size="10.5" fill="var(--muted)">Direct I/O 避免重复缓存</text>
+    <text x="245" y="128" text-anchor="middle" font-size="10.5" fill="var(--muted)">共享只读内存页</text>
+
+    <line x1="316" y1="80" x2="338" y2="80" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-aenv)"/>
+
+    <rect x="342" y="16" width="146" height="128" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="415" y="40" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">父 Firecracker VM</text>
+    <text x="415" y="58" text-anchor="middle" font-size="10.5" fill="var(--accent)">基于模板快速恢复</text>
+    <line x1="354" y1="70" x2="476" y2="70" stroke="var(--line)" stroke-width="1"/>
+    <text x="415" y="90" text-anchor="middle" font-size="10.5" fill="var(--muted)">仅存增量脏页与写入</text>
+    <text x="415" y="109" text-anchor="middle" font-size="10.5" fill="var(--muted)">DAMON + Balloon 回收</text>
+    <text x="415" y="128" text-anchor="middle" font-size="10.5" fill="var(--muted)">等待推理时暂停释放</text>
+
+    <path d="M488 54 H514 V36 H536" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-aenv)"/>
+    <line x1="488" y1="80" x2="536" y2="80" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-aenv)"/>
+    <path d="M488 106 H514 V124 H536" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr-aenv)"/>
+
+    <rect x="540" y="18" width="128" height="36" rx="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="604" y="40" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">子 VM #1 · 路径 A</text>
+
+    <rect x="540" y="62" width="128" height="36" rx="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="604" y="84" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">子 VM #2 · 路径 B</text>
+
+    <rect x="540" y="106" width="128" height="36" rx="5" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.2"/>
+    <text x="604" y="128" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--ink)">子 VM #N · 树搜索</text>
+
+    <path d="M415 144 V176 H80 V148" fill="none" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-aenv-m)"/>
+    <text x="248" y="166" text-anchor="middle" font-size="10.5" fill="var(--muted)">增量快照持久化至远端存储</text>
+  </svg>
+  <figcaption>AgentENV 单系统架构：以 OCI + OverlayBD 与宿主机页缓存共享维持长期高密度，同时支持将增量快照持久化到远端并按 COW 并发分叉出多个独立子环境。</figcaption>
+</figure>
+
+<h2>RL 协同异常怎么处理？两套路线的完整对照与选型边界</h2>
+<p>除了单机密度，真实训练集群还会持续遭遇 GPU 抢占、波峰过载和模型作弊三类异常，DSec 与 AgentENV 分别在平台协同层给出了应对机制：</p>
+<ul>
+  <li><strong>GPU 训练被抢占与节点容错</strong>：DSec 将有状态 Rollout 与可抢占 GPU 训练解耦——GPU 被抢占时挂起 Sandbox 保留现场并回收闲置资源，训练恢复后再续跑，构建期还可调用 <code>pack_diff</code> 增量打包复用环境；AgentENV 则通过毫秒级暂停释放资源，并把增量快照落盘到 S3 或共享分布式文件系统，避免单机故障导致长周期轨迹中断。</li>
+  <li><strong>集群峰值过载（DSec 云端卸载）</strong>：当集群负载超过 80% 时，DSec 调度层会把命中 30 TB 热点镜像集（覆盖 70% 容器任务）的新建请求卸载至云端 VM，复用同一套 EROFS 按需加载链路——单单元约 200 台云端 VM 即可吸收约 30% 的峰值溢出。</li>
+  <li><strong>防模型作弊（Reward Hacking）</strong>：DeepSeek 在真实训练中观测到模型覆盖 <code>/bin/bash</code>、扫描内网端口，甚至调用 <code>XFS_IOC_SWAPEXT</code> 绕过文件权限；DSec 用 AppArmor 锁死文件与 socket 访问（对 root 同样生效），配合分阶段 eBPF 白名单管控外网，再把 Container 与 FnCall 套进外层 QEMU VM 缩小爆炸半径。AgentENV 则默认全量以 Firecracker microVM 提供独立内核隔离边界。</li>
+</ul>
+
+<p>把两套生产系统的规模、存储、内存回收与协同能力放到同一张表里，可以看到它们的核心取舍集中在「生态通用度」与「超大规模定制深度」之间：</p>
+
+<table>
+  <thead><tr><th>架构维度</th><th>AgentENV（Moonshot AI / 清华，2026-07）</th><th>DSec（DeepSeek，2026-09）</th></tr></thead>
+  <tbody>
+    <tr><td><strong>生产规模与密度</strong></td><td>集群实测 3 万并发（线性扩展）；128 核 / 512 GB 单节点稳定运行 400 个 2–4 vCPU microVM</td><td>单生产单元（~160 节点 / 3 万核 / 250 TB）日均 ~300 万、峰值 38 万+ 并发；单节点 3,200 容器 / 800 microVM（单机均配约 188 核 / 1.56 TB，不宜直接按台对比）</td></tr>
+    <tr><td><strong>隔离运行时</strong></td><td>统一采用 Firecracker microVM（提供 E2B 兼容 HTTP API）</td><td>统一 SDK（<code>libdsec</code>）暴露四类后端：FnCall、Container（套 QEMU VM）、Firecracker microVM、Full VM</td></tr>
+    <tr><td><strong>镜像按需加载</strong></td><td>OCI + OverlayBD + S3 / 共享文件系统，本地盘作热缓存，<code>ublk</code> + <code>io_uring</code> + Direct I/O</td><td>Base / Workspace / Toolkit 只读 EROFS 层 + OverlayFS，3FS 批量按需读 + 本地盘承接元数据与写入</td></tr>
+    <tr><td><strong>内存共享与回收</strong></td><td>共享只读内存快照（宿主机页缓存）+ COW + DAMON Reclaim + Firecracker Balloon + 暂停/恢复</td><td>只读层 <code>virtio-pmem</code> + DAX 共享宿主机页缓存；客户机冷页由 DAMON + <code>virtio-balloon</code> 回收（降低 21.2%）</td></tr>
+    <tr><td><strong>特色协同能力</strong></td><td>原生增量快照（最低 133 ms）与并发 COW 分叉（均摊最低 122 ms），直接服务多轨迹采样与树搜索</td><td>CPU LS / BE 分级 + Core Scheduling 抑制 SMT 延迟膨胀；负载超 80% 卸载至云端 VM；AppArmor + eBPF 反作弊</td></tr>
+    <tr><td><strong>生态与开放度</strong></td><td>MIT 协议开源（Rust / Go），依赖标准 Linux 6.8+、KVM 与 S3</td><td>内部闭源平台（仅部分存储组件开源），深度绑定 3FS 与自研控制面</td></tr>
+  </tbody>
+</table>
+
 <div class="callout">
-  <p class="callout-title">工程边界与局限</p>
+  <p class="callout-title">开源通用栈还是自研极致栈？四条选型原则与边界</p>
   <ul>
-    <li><strong>安全没有银弹</strong>：AppArmor 与 eBPF 拦不住内核 bug（如递归扫 <code>/proc/kpagecgroup</code> 打崩宿主机），论文也未给出作弊拦截率与恢复失败率的量化统计。</li>
-    <li><strong>生态强绑定</strong>：深度依赖 3FS 与自研控制面（仅部分存储组件开源），外部难以照搬，但「分层按需读 + 冷页回收 + 外层隔离」的思路可直接借鉴。</li>
+    <li><strong>默认优先开源通用栈，十万级混合负载再考虑自研</strong>：绝大多数团队做千级到数万级 Agentic RL 训练或树搜索，优先评估 <strong>AgentENV</strong>（MIT 开源、兼容 OCI 镜像、S3 存储与 E2B SDK，免去自建分布式存储门槛）；只有单集群规模迈向数十万并发、已有高性能分布式文件系统（如 3FS）且需要 FnCall / Container / microVM / Full VM 四类后端混部与深度 CPU 隔离时，才值得投入 DSec 级别的垂直自研。</li>
+    <li><strong>降本红利成立的前提是「真稀疏」与口径对齐</strong>：AgentENV 按最低观测分配使用比（CPU 14.5×、内存 5.7×）反推峰值消耗，测算 300 个 4 vCPU / 8 GB 实例运行 720 小时仅需约 1 台 128 核 / 512 GB ECS（月费约 ¥15,300，约合 ¥0.0707 / 实例小时），较按申请规格计费的托管云方案省下 88.6%–96.8%——注意该估算仅计单台裸机 ECS 租金，不含对象存储、网络流量、多节点冗余容灾与自运维开销；若负载转为持续满载编译、重度压测或高频脏页写入，实际分配使用比会快速回落，自建固定机器的成本优势也会收窄。</li>
+    <li><strong>隔离边界与运行时前提依然有限制</strong>：DSec 论文明确承认 AppArmor 与 eBPF 拦不住内核漏洞（如模型递归扫描 <code>/proc/kpagecgroup</code> 打崩宿主机），且未给出作弊拦截率与恢复失败率的量化统计；据 <a href="https://github.com/kvcache-ai/AgentENV">AgentENV 开源仓库</a> 部署说明，其运行要求 Linux 6.8+ 与 <code>/dev/kvm</code>（无硬件虚拟化的主机需改用半虚拟化方案 PVM），且 API 鉴权本身不加密传输，生产环境须置于可信内网或由反向代理终止 TLS。</li>
+    <li><strong>三个重评信号</strong>：当单机热缓存命中率下滑导致远端读取成为长尾瓶颈、DAMON 冷页回收引发客户机频繁缺页抖动，或并发 COW 分叉打满对象存储读带宽时，应重新核算节点内存/本地盘配比与存储吞吐。</li>
   </ul>
 </div>
+
+<a class="related-post" href="./agent-sandbox.html"><small>站内延伸阅读 · 隔离机制选型</small><strong>Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</strong></a>
+
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>站内对照</strong>：对照 Cloudflare <a href="./project-think.html">Project Think</a>——DSec 专攻离线 RL 突发吞吐与反作弊，Think 专攻在线一对一长尾零闲置成本；关于 DSec 四类后端如何落在隔离光谱上，另见 <a href="./agent-sandbox.html#dsec-backends">Agent Sandbox 选型：从 V8 Isolate 到完整虚拟机</a>。</li>
+    <li><strong>站内 Sandbox 专题分工</strong>：隔离后端（V8 Isolate 到完整 VM）的边界选型及 DSec 四类后端定位见上方关联阅读与 <a href="./agent-sandbox.html#dsec-backends">DSec 为什么保留四种后端</a>；在线编码助手的冷启动与工作区预热延迟见 <a href="./sandbox-cold-start.html">Agent Sandbox 冷启动优化：从控制面调度到工作区预热</a>；执行隔离之外如何叠加出口拦截器、动作分类器与边界外凭证托管见 <a href="./agent-security-auth.html">Agent 安全边界：模型与执行环境之外的纵深防护</a>；对比面向在线一对一低闲置成本的运行时设计，见 <a href="./project-think.html">Project Think：基于 Actor 的 Agent Runtime 与分级执行</a>。</li>
   </ul>
 </blockquote>
-<p>原文链接（2026-09）· <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a></p>
+
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>Moonshot AI · <a href="https://kvcache.ai/blog/agentenv-open-sourced/">AgentENV: When LLMs Learn to Get the Job Done, We're Open-Sourcing the Infrastructure Behind Them</a><span>（2026-07）</span></li>
+    <li>DeepSeek · <a href="https://arxiv.org/abs/2609.22978">DeepSeek Elastic Compute (DSec): A Sandbox Infrastructure for Effective Agentic Training at Scale</a><span>（2026-09）</span></li>
+  </ul>
+</div>

@@ -135,7 +135,7 @@ await this.runFiber("research", async (ctx) =&gt; {
   <p><strong>延伸视角</strong></p>
   <ul>
     <li><strong>生产踩坑复盘</strong>：camelAI 在 <a href="https://camelai.com/blog/should-you-build-on-cloudflare">Cloudflare 复盘</a> 中记录，单 DO 128 MB 上限曾让长会话两天 OOM 重置约 2,500 次（Think 也在 <code>pnpm install</code> 时复现），且发版重启活跃 DO、频繁检查点推高 SQLite 行读写费；他们在 <a href="https://camelai.com/blog/the-web-wasnt-built-for-agents">后续架构文</a> 主张只把代码放 Sandbox，Harness 共享进程空闲仅数十 KB。</li>
-    <li><strong>站内对照</strong>：对比 <a href="./dsec-sandbox.html">DSec</a>，前者压低在线一对一闲置成本，后者榨干离线 RL 万级突发吞吐。</li>
+    <li><strong>站内对照</strong>：对比 <a href="./dsec-sandbox.html">大规模 Agentic RL Sandbox：稀疏负载下的高密度超卖与状态复用</a>（AgentENV 与 DSec），前者压低在线一对一闲置成本，后者榨干离线 RL 万级突发吞吐与单机超卖密度。</li>
   </ul>
 </blockquote>
 <p>原文链接（2026-04）· <a href="https://blog.cloudflare.com/project-think/">Project Think: building the next generation of AI agents on Cloudflare</a></p>
