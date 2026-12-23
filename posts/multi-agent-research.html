@@ -1,5 +1,5 @@
 <!--
-{"title":"多 Agent 编排与协作边界","date":"2026-12-17","updated":"2026-12-23","category":"Agent Infra","tags":["Multi-Agent","Harness","Context"],"sources":["Anthropic","Google","DeepSeek","OpenAI"],"description":"先过单 Agent 与固定 Workflow 门槛，再按回复权、单任务并行或跨任务路由选拓扑，跨信任域切换 A2A。"}
+{"title":"多 Agent 编排与协作边界","date":"2026-12-17","updated":"2026-12-23","category":"Agent Infra","tags":["Multi-Agent","Harness","Context"],"sources":["Anthropic","Google","DeepSeek","OpenAI"],"description":"界定 Workflow 与 15× 成本门槛，对照 Handoff/主控拓扑、单任务并行压缩、DeepSeek 常驻双层路由，及跨组织黑盒互操作协议 A2A。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：2024–2026 年，多 Agent 从框架演示走向生产落地，各家团队逐渐在四个层面形成清晰分工——Anthropic 界定了固定 Workflow、自主 Agent 与架构模式选型门槛，并以 Claude Research 复盘单任务广度并行实战；OpenAI 在 Agents SDK 中把应用内协作收敛为两种控制权模式；DeepSeek 针对多任务并发下的人类注意力瓶颈提出 Router-Worker 常驻双层架构；Google 则推出 A2A 协议，补齐跨框架与跨组织的黑盒互操作层。</p>
@@ -227,12 +227,12 @@ const main = new Agent({ name: "Manager", tools: [summarizer.asTool({ toolName: 
   </ul>
 </div>
 
-<a class="related-post" href="./multi-agent-antipatterns.html"><small>站内镜像阅读 · Cognition / LangChain / Google Cloud 反模式实证</small><strong>多 Agent 反模式与工程护栏</strong></a>
+<a class="related-post" href="./multi-agent-antipatterns.html"><small>站内镜像阅读 · Cognition / LangChain / Anthropic / Google Cloud 反模式实证</small><strong>多 Agent 反模式与工程护栏</strong></a>
 
 <blockquote class="notes">
   <p><strong>延伸视角</strong></p>
   <ul>
-    <li><strong>站内专题对照</strong>：单任务跨会话交接与独立验收见 <a href="./long-running-harness.html">长周期任务的 Agent 脚手架</a>；底层能力见 <a href="./agent-tool-use.html">大规模场景下的 Agent 工具调用</a>（MCP）、<a href="./context-engineering.html">Agent 上下文工程</a>、<a href="./agent-runtime.html">Agent Runtime 的解耦设计</a>（云端无状态托管对比 DeepSeek BYOM）、<a href="./always-on-agents.html">常驻型 Agent 架构设计</a>及 <a href="./agent-security-auth.html">模型之外的 Agent 安全边界</a>（呼应 DeepSeek 8.4 节凭据与安全挑战）。</li>
+    <li><strong>站内专题对照</strong>：具备强规格与自动化验证器时如何跑通数百并发写入的代码 Swarm（Anthropic C 编译器与 Cursor 两代演进），见 <a href="./coding-agent-swarm.html">并发编码 Agent Swarm 的架构与经济学</a>；单任务跨会话交接与独立验收见 <a href="./long-running-harness.html">长周期任务的 Agent 脚手架</a>；底层能力见 <a href="./agent-tool-use.html">大规模场景下的 Agent 工具调用</a>（MCP）、<a href="./context-engineering.html">Agent 上下文工程</a>、<a href="./agent-runtime.html">Agent Runtime 的解耦设计</a>（云端无状态托管对比 DeepSeek BYOM）、<a href="./always-on-agents.html">常驻型 Agent 架构设计</a>及 <a href="./agent-security-auth.html">模型之外的 Agent 安全边界</a>（呼应 DeepSeek 8.4 节凭据与安全挑战）。</li>
   </ul>
 </blockquote>
 

@@ -27,7 +27,7 @@ description: 为 oreki-blog 新写、合并、修订、审查、校对、预览�
 | 新建草稿 | `npm run new -- <lowercase-slug>`（基于 `templates/post.html` 生成含 `draft: true` 的草稿） |
 | 选题与骨架 | `WRITING.md` §1：按材料选 4 种文体骨架（单系统拆解 / 实验结论与方法论 / 跨系统对照 / 场景选型），贯通「约束张力 → 被放弃的备选 → 机制与证据 → 代价与失效条件」 |
 | 组件与图示 | `WRITING.md` §1 & §5：固定结构位与正文容器（2–3 种）分工；SVG 统一 680 宽与 CSS 变量；概念卡词条复用 `glossary.json` |
-| 标题、标签与来源 | `WRITING.md` §2–§4：标题锚定单一抽象命题、不列机制菜单；`description` 35–60 字承接具体机制；`tags` 1–3 个技术主题；`sources` 严格对齐文末原文署名机构 |
+| 标题、标签与来源 | `WRITING.md` §2–§4：标题锚定单一抽象命题、不列机制菜单；`description` 40–95 字（推荐 65–88 字）说清核心对象、机制与结论/边界；`tags` 1–3 个技术主题；`sources` 严格对齐文末原文署名机构 |
 | 仅加概念卡复核 | `node check-concepts-only.mjs <编辑前文件> <当前文件>` |
 | 预览与发布校验 | 草稿跑 `npm run check:drafts`；定稿跑 `npm run check`；改脚本/构建/校验逻辑必跑 `npm test` |
 

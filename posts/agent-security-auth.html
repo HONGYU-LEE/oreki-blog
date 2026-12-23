@@ -1,5 +1,5 @@
 <!--
-{"title":"模型之外的 Agent 安全边界","date":"2026-12-22","category":"Agent Infra","tags":["Security","Sandbox","MCP"],"sources":["Vercel","OpenAI","Anthropic","Cloudflare"],"description":"单靠安全训练与内核隔离守不住越权和数据外泄，须叠加出口拦截器、动作分类器、边界外凭证托管与统一 MCP 网关。"}
+{"title":"模型之外的 Agent 安全边界","date":"2026-12-22","category":"Agent Infra","tags":["Security","Sandbox","MCP"],"sources":["Vercel","OpenAI","Anthropic","Cloudflare"],"description":"内核隔离拦不住合法权限内越权与外泄：剖析 Safe URL 出口拦截、Auto Mode 两阶段分类器（17% 漏拦边界）、边界外凭证代理与 MCP 网关。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：给 Agent 配上容器或 microVM 后，进程与内核隔离只拦住了主机逃逸，拦不住模型在合法权限内删分支、传密钥或被外部网页诱导外泄数据。Vercel、OpenAI、Anthropic 与 Cloudflare 在 2026 年先后公开的五份工程实践中，分别围绕出口拦截、自动动作审批、边界外凭证托管与 MCP 网关治理给出了落地路径，补齐了执行隔离之外的系统安全控制面。</p>

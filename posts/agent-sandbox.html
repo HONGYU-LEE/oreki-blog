@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent Sandbox 隔离模型选型","date":"2026-12-18","updated":"2026-12-21","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["AWS","Anthropic","Cloudflare","DeepSeek"],"description":"从工具编排到仓库修复，先看代码需要哪些系统接口，再判断能否共享内核、哪些状态要跨轮次保留。"}
+{"title":"Agent Sandbox 隔离模型选型","date":"2026-12-18","updated":"2026-12-21","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["AWS","Anthropic","Cloudflare","DeepSeek"],"description":"按系统能力、内核共享与状态复用三轴，对比 V8 Isolate、进程级隔离、Linux 容器、gVisor、microVM 与完整 VM 的原理边界，并借 DSec 解析四后端混部。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：同一个 Agent 平台往往要承接脚本编排、代码仓库修复乃至移动端测试；本文综合 AWS、Anthropic、Cloudflare 与 DeepSeek 的生产实践，梳理按任务约束分级选型的思路。</p>

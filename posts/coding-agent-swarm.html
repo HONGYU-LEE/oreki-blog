@@ -1,0 +1,167 @@
+<!--
+{"title":"并发编码 Agent Swarm 的架构与经济学","date":"2026-12-23","category":"Agent Infra","tags":["Multi-Agent","Harness"],"sources":["Anthropic","Cursor"],"description":"对照 Anthropic 并行 C 编译器与 Cursor 两代 Swarm：拆解 GCC 对照基准、递归任务树、每秒千提交自研 VCS，及强弱混配降本至约 1/8。"}
+-->
+<blockquote class="context">
+  <p><strong>背景</strong>：常规业务开发里，并行写入型多 Agent 常因隐含假设冲突而适得其反；但当任务具备清晰规格与自动化验证器时，并发编码 Swarm 的上限到底在哪里？2026 年 2 月至 7 月，Anthropic（Nicholas Carlini）与 Cursor（Wilson Lin）围绕 Rust 版 C 编译器、Web 浏览器与 SQLite 从零实现，公开了三份大规模并发编码复盘，完整展示了从 16 并发到峰值每秒 1,000 次提交的架构演进与成本结构。</p>
+</blockquote>
+
+<p>把一个需要 10 万行代码、跨多个子系统的工程项目交给单个编码 Agent，瓶颈远不止串行耗时。单个 Agent 必须一路下探到叶节点写具体实现，同时在有限上下文里死扛全局架构与目标状态——走着走着要么盯死局部细节而失去全局视野，要么顾全大局却把底层写糙，最终过早宣称完工。反过来，若直接把几十上百个平等 Agent 放进同一个代码库并行改写，粗粒度锁争用、互相覆盖与重复造轮子又会让吞吐瞬间崩塌。</p>
+<p><strong>并发编码 Swarm 能否跑通，取决于能否用工程结构替模型接住三件事：任务可并行化、高频写入协调，以及把前沿推理预算收敛到真正稀缺的规划决策上。</strong>Anthropic 与 Cursor 两条一线实践路线对照如下：</p>
+
+<table>
+  <thead><tr><th>实践路线</th><th>规模与产出</th><th>协调拓扑与版本控制</th><th>核心突破机制</th><th>实测上限与代价</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Anthropic 并行 Claude</strong><br>（Agent Teams 原型，2026-02）</td><td>16 个并行 Opus 4.6；近 2,000 会话、2 周、约 $20,000 → 10 万行 Rust C 编译器</td><td><strong>无中心编排器</strong>；独立 Docker + Git 裸仓 + <code>current_tasks/</code> 文本锁</td><td>把精力全压在验证环境：低污染日志、<code>--fast</code> 抽样防时间盲区、GCC 在线对照基准随机子集切分与 Delta Debugging</td><td>16-bit x86 实模式产物超 60KB 撞破 32KB 上限（回退 GCC）；产物性能低于关闭优化的 GCC；后期新改动频发破坏旧功能</td></tr>
+    <tr><td><strong>Cursor Swarm 1.0</strong><br>（2026-02）</td><td>数百并发持续 1 周；1,000 万次工具调用、峰值 ~1,000 commit/h → Web 浏览器原型</td><td><strong>递归任务树</strong>（Root Planner → Subplanner → Worker）；移除单点 Integrator；单台大 Linux VM + Git</td><td>按树拆解保住树状上下文效率；用 Handoff 向上收敛；为吞吐容忍小幅稳态错误率而非每次提交强求 100% 绿</td><td>Git/Cargo 粗粒度锁与单机数 GB/s 编译磁盘 I/O 成瓶颈；浏览器仅达概念验证，距成熟软件仍有距离</td></tr>
+    <tr><td><strong>Cursor Swarm 2.0</strong><br>（2026-07）</td><td>835 页文档无网重写 Rust SQLite；峰值 <strong>~1,000 commit/s</strong>，全配置过 100% 隐藏 <code>sqllogictest</code></td><td>递归树状分工 + <strong>从零自研 VCS</strong>（承载高频冲突协调）</td><td>VCS 协同层（中立合并裁决、超大文件冻结拆分）+ 编译器校验共享设计文档与传导破坏性变更 + 多视角独立审查与 Field Guide；前沿规划配低价执行将成本压至约 1/8</td><td>依赖 835 页清晰规格与自动查询测试集；提示遗漏约束会被集群放大；生成代码仍需人工深度审计</td></tr>
+  </tbody>
+</table>
+
+<h2>无中心路线：用验证器、任务锁与在线对照基准托住并行（Anthropic）</h2>
+<p>Nicholas Carlini 用来压测 Opus 4.6 上限的基准任务约束极严：不联网、只依赖 Rust 标准库、从零写出兼容 GCC 且能编译 Linux 6.9 内核的 C 编译器。他没有引入复杂的中央编排 Agent 或代理间聊天协议，而是在 16 个各自隔离的 Docker 容器内运行极简无限循环——每完成一项任务就清空上下文、重启全新 Claude 会话（原文并在完整方案中以新容器重置环境）从头读取仓库继续推进：</p>
+<pre><code>while true; do
+  COMMIT=$(git rev-parse --short=6 HEAD)
+  claude --dangerously-skip-permissions -p "$(cat AGENT_PROMPT.md)" \
+    --model claude-opus-X-Y &amp;&gt; "agent_logs/agent_${COMMIT}.log"
+done</code></pre>
+<p>并行同步同样极简：所有容器把同一个 Git 裸仓挂载到 <code>/upstream</code>，本地克隆到 <code>/workspace</code>；Agent 通过向 <code>current_tasks/</code> 写入任务文本文件（如 <code>parse_if_statement.txt</code>）并提交推送以声明占锁，若两个 Agent 抢到同一任务，Git 推送冲突会迫使后者换题；写完后拉取上游、解决合并冲突、删除锁文件并推送。整套架构真正决定成败的不是这个循环，而是围绕模型固有短板重构的测试与并行环境：</p>
+<ul>
+  <li><strong>面向模型而非人类重写测试输出</strong>：每次冷启动都毫无上下文，靠持续更新的 README 与进度文档快速定位；测试脚本刻意压低终端输出防止污染窗口，把完整日志落盘并在每条失败原因同行标注 <code>ERROR</code> 方便 <code>grep</code>，同时预先汇总统计摘要；针对模型没有时间感知、容易花数小时反复跑全量测试却无进展的通病，默认提供 <code>--fast</code> 选项按 1% 或 10% 抽样（单 Agent 内确定性复现回归，跨容器随机确保全局覆盖）。</li>
+  <li><strong>把「单一大任务」劈成可并行子任务（GCC 在线对照基准）</strong>：测试集通过率达 99% 之前，几百条独立失败用例天然适合 16 个 Agent 分头认领，之后也能分头适配 SQLite、Redis、libjpeg、MQuickJS、Lua 等中小项目。但一到编译 Linux 内核这个整体任务，并行瞬间失效——16 个 Agent 撞上同一个 bug，各自修复并互相覆盖。破局方式是把 <strong>GCC 当作已知正确的在线对照基准（Oracle）</strong>：测试脚本每次随机用 GCC 编译绝大部分内核文件、只让 Claude 编译器编余下子集，内核能跑就排除该子集，失败则继续用 GCC 缩小定位范围（后期再叠加 Delta Debugging 抓单独编译通过但组合失败的文件对），由此把单一巨型阻塞重新拆成可并行修复的不同文件缺陷。</li>
+  <li><strong>无中心下的轻量角色分工与回归防线</strong>：在主力解题 Agent 之外，单独指派去重合并、编译器自身性能、生成代码效率、Rust 结构设计与文档维护角色；后期随着新改动频发破坏既有功能，补齐严格 CI 流水线禁止破坏已有测试的改动合入。</li>
+</ul>
+<p>两周跑完近 <strong>2,000 个会话</strong>、消耗 <strong>20 亿输入 / 1.4 亿输出 token</strong>（近 <strong>$20,000</strong>）后，团队产出 10 万行编译器，能在 x86、ARM、RISC-V 上编出可启动的 Linux 6.9，编译通过 QEMU、FFmpeg、SQLite、PostgreSQL、Redis 与 Doom，并在 GCC torture 等主流套件达到 <strong>99%</strong> 通过率。但 Carlini 也明确标出了能力天花板：x86 实模式 16-bit 代码生成超 60KB、撞破 Linux 32KB 限制，最终只能退回调用 GCC（ARM/RISC-V 可独立完成）；自研汇编器与链接器仍有缺陷（演示仍用 GCC 对应组件）；开启优化后产出的机器码效率仍不及关闭全部优化的 GCC。</p>
+
+<h2>从共享文件锁到递归任务树与高频自研 VCS：Cursor 两代 Swarm 演进</h2>
+<p>Carlini 的 16 并发靠的是「极强单一对照基准 + 可独立切分的测试集」，当并发推到数百个 Agent、面对更松散的整套系统（Web 浏览器与 SQLite 数据库）时，无中心 Git 锁立刻碰壁。Cursor 在 2026 年 2 月与 7 月的两篇复盘完整记录了这套系统如何从经验试错演进为可工程化设计的 Swarm 2.0。</p>
+<p><strong>第一代（2026-02，浏览器原型）先排除了四条看似合理却在百并发下失灵的路线</strong>：第一，<strong>平等 Agent + 共享状态文件锁</strong>——模型频发忘释放锁或非法加解锁，20 个 Agent 吞吐直接跌到 1–3 个的水平，改无锁乐观并发仍消不掉混乱，且没人愿碰复杂大活；第二，<strong>固定四段流水线（Planner → Executor → Workers → Judge）</strong>——前期的静态规划难以应对新发现，整批被最慢 Worker 拖死；第三，<strong>合并进单个 Continuous Executor</strong>——一个主控同时扛起规划、探索、派活、巡检、审查、改代码、合并与停机判断，很快被压垮并出现随机休眠、亲自下场写局部小改动与过早完工等病态行为；第四，<strong>集中式 Integrator 合并网关</strong>——数百 Worker 挤单口形成单点串行排队瓶颈，最终直接移除。</p>
+<p>Cursor 1.0 由此收敛出<strong>递归任务树（Root Planner → Subplanner → Worker）</strong>：规划器绝不写代码，任务太大就递归派生只负责子切片的 Subplanner；Worker 绝不规划，拿独立仓库副本专心干完一块活，结束只回传一份包含改动、偏差、风险与发现的结构化 Handoff 交给父规划器。正如 Wilson Lin 总结的，<strong>Swarm 可扩展的根因更多来自「树状上下文效率」而非并行本身</strong>——上层窗口永不被底层细节填满，下层窗口全额投入局部实现，即便中等规模任务同样受益。为换取一周 1,000 万次工具调用、峰值每小时约 1,000 次提交的吞吐，团队还刻意<strong>放弃「每次提交 100% 正确」</strong>（一个小拼写错误就会引发全员越界踩踏抢修），转为容忍小幅稳态错误率、并维护持续通过测试的「绿分支（green branch）」定期快照清理。</p>
+<p><strong>第二代（2026-07，835 页手册无网重写 SQLite）把瓶颈直指版本控制层</strong>。第一代把数百并发压到单台大规格 Linux VM 后，并发 Rust 编译产生数 GB/s 磁盘读写，Git 与 Cargo 的粗粒度锁不堪重负；第二代将峰值提交率推高到<strong>每秒约 1,000 次提交</strong>，索性从零自研 VCS，把应对高频并发下五类独有失效的治理机制直接嵌入基础设施与协调层：</p>
+<figure class="diagram-box">
+<svg class="diagram" viewBox="0 0 680 346" role="img" aria-label="Cursor Swarm 2.0 架构图：前沿模型驱动递归 Root Planner 与 Subplanner 拆解规格并接收 Handoff，配合 Field Guide 自动注入共享经验，由低成本高速 Worker 集群在独立副本高频写入自研 VCS，经共享设计文档编译校验、中立合并裁决、超大文件拆分与多视角独立审查收敛质量">
+  <defs>
+    <marker id="arr-sw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-sw-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 2 L9 5 L1 8" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect x="16" y="16" width="404" height="58" rx="6" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.5"/>
+  <text x="30" y="38" font-size="12" font-weight="700" fill="var(--ink)">Root Planner → 递归 Subplanner</text>
+  <text x="406" y="38" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">前沿模型 · 少量 token</text>
+  <text x="30" y="58" font-size="10.5" fill="var(--muted)">绝不写实现 · 独自拍板设计防脑裂 · 接收 Handoff 持续规划</text>
+
+  <rect x="444" y="16" width="220" height="58" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="554" y="38" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--ink)">Field Guide（共享经验库）</text>
+  <text x="554" y="58" text-anchor="middle" font-size="10.5" fill="var(--muted)">限行数预算 · 启动注入 index.md</text>
+
+  <line x1="160" y1="74" x2="160" y2="105" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sw)"/>
+  <text x="150" y="94" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">派发明确子任务</text>
+
+  <line x1="260" y1="108" x2="260" y2="78" stroke="var(--muted)" stroke-width="1.4" marker-end="url(#arr-sw-m)"/>
+  <text x="270" y="94" text-anchor="start" font-size="10.5" fill="var(--muted)">回传结构化 Handoff</text>
+
+  <line x1="554" y1="74" x2="554" y2="105" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-sw-m)"/>
+  <text x="544" y="94" text-anchor="end" font-size="10.5" fill="var(--muted)">启动自动注入</text>
+
+  <rect x="16" y="108" width="648" height="78" rx="6" fill="none" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="28" y="125" font-size="10.5" font-weight="600" fill="var(--muted)">WORKER FLEET（高速低价模型 · 承担 ≥69%、多数 &gt;90% token · 绝不规划 · 独立副本）</text>
+
+  <rect x="28" y="133" width="196" height="44" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="126" y="151" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">Worker A（专注子任务）</text>
+  <text x="126" y="169" text-anchor="middle" font-size="10.5" fill="var(--muted)">标记臃肿文件 · 允许破坏性变更</text>
+
+  <rect x="242" y="133" width="196" height="44" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="340" y="151" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">Worker B（独立副本）</text>
+  <text x="340" y="169" text-anchor="middle" font-size="10.5" fill="var(--muted)">代码附带编译校验文档引用</text>
+
+  <rect x="456" y="133" width="196" height="44" rx="5" fill="var(--wash)" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="554" y="151" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">Worker N（水平扩缩）</text>
+  <text x="554" y="169" text-anchor="middle" font-size="10.5" fill="var(--muted)">提交变更 · 沉淀意外坑点</text>
+
+  <line x1="220" y1="186" x2="220" y2="217" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-sw)"/>
+  <text x="210" y="206" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--accent)">峰值 ~1,000 commit/s 写入</text>
+
+  <line x1="460" y1="220" x2="460" y2="190" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-sw-m)"/>
+  <text x="470" y="206" text-anchor="start" font-size="10.5" fill="var(--muted)">编译器传导变更与审查反馈</text>
+
+  <rect x="16" y="220" width="648" height="114" rx="6" fill="var(--wash)" stroke="var(--accent)" stroke-width="1.5"/>
+  <text x="28" y="240" font-size="11.5" font-weight="700" fill="var(--ink)">自研高频 VCS 协同层与多视角独立审查（冲突直接在 VCS 与编译器层消化）</text>
+
+  <rect x="28" y="252" width="147" height="70" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="101" y="272" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">共享设计文档</text>
+  <text x="101" y="292" text-anchor="middle" font-size="10.5" fill="var(--muted)">代码附编译校验引用</text>
+  <text x="101" y="311" text-anchor="middle" font-size="10.5" fill="var(--muted)">协调器先合并文档</text>
+
+  <rect x="187" y="252" width="147" height="70" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="260" y="272" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">中立合并裁决</text>
+  <text x="260" y="292" text-anchor="middle" font-size="10.5" fill="var(--muted)">第三方公正解决冲突</text>
+  <text x="260" y="311" text-anchor="middle" font-size="10.5" fill="var(--muted)">替代 Worker 互相覆盖</text>
+
+  <rect x="346" y="252" width="147" height="70" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="419" y="272" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">超大文件拆分</text>
+  <text x="419" y="292" text-anchor="middle" font-size="10.5" fill="var(--muted)">标记即冻结新提交</text>
+  <text x="419" y="311" text-anchor="middle" font-size="10.5" fill="var(--muted)">外部 Agent 拆模块</text>
+
+  <rect x="505" y="252" width="147" height="70" rx="5" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+  <text x="578" y="272" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ink)">叠加审查视角</text>
+  <text x="578" y="292" text-anchor="middle" font-size="10.5" fill="var(--muted)">轨迹/输出/代码库</text>
+  <text x="578" y="311" text-anchor="middle" font-size="10.5" fill="var(--muted)">多模型低成本纠错</text>
+</svg>
+<figcaption>Cursor Swarm 2.0 闭环：递归任务树负责树状上下文效率与成本分层，高频并发下的设计冲突、合并争抢、文件膨胀与错误累积统一由自研 VCS、编译器与多视角独立审查消化。</figcaption>
+</figure>
+<p>每秒千次提交下暴露出的五类独有失效及对应工程治理手段如下：</p>
+<ul>
+  <li><strong>脑裂设计（Split-brain）</strong>：两个互不知情的 Planner 在不同模块各写一套实现 → 靠规则要求 Planner 亲自拍板设计决策，禁止把同一设计问题下放给两棵子树。</li>
+  <li><strong>规划器争用（Contention）</strong>：两个 Planner 对系统状态持有不同认知、反复互改同一批文件（合并工具解决不了认知分歧）→ 决策统一写入共享设计文档，依赖代码附带<strong>可经编译校验的文档引用</strong>，发现矛盾由协调器先合并文档，再由引用一路传导到下游代码。</li>
+  <li><strong>高频合并冲突与超大文件（Megafiles）</strong>：Worker 面对冲突只会粗暴覆盖对方或丢弃自己改动 → 改由中立第三方 Agent 介入公正合并；对被各路 Worker 不断追加代码而膨胀的公共热文件，允许 Worker 标记冻结新提交，交外部 Agent 拆分成小模块。</li>
+  <li><strong>架构僵化（Ossification）</strong>：模型在人类代码库里学出了「不敢碰核心代码」的惯性 → 显式允许<strong>有意的破坏性变更</strong>，Agent 在越界修改核心接口时留下原因注释，由编译器把构建报错传导给所有依赖方，后续 Agent 顺着注释统一适配。</li>
+  <li><strong>错误累积与重复踩坑：多视角独立审查 + 共享经验库（Field Guide）</strong>：单一审查视角无法抓全错误，Cursor 叠加了误差低相关的多种审查视角（完整对话轨迹 / 仅产出 / 仅代码库）与不同模型、性格的审查者，以远低于生成的算力持续截断错误累积；同时让 Agent 自主维护一份受行数预算约束的 <strong>Field Guide</strong> 文件夹（<code>index.md</code> 启动自动注入），借环境共享（stigmergy）专记冻结权重下碰到的意外坑点以缩短后继轨迹。</li>
+</ul>
+<p>在无源码、无测试集、无联网的 835 页 SQLite 手册重写实验（隐藏数百万条查询的 <code>sqllogictest</code> 评测）中，新框架在四种模型组合下全部完胜旧版——4 小时截点得分从旧版 <strong>11%–77%</strong> 提升到 <strong>73%–85%</strong>，且所有新版配置最终均达成 <strong>100%</strong> 通过。以 Grok 4.5 新旧对比最能看清协调机制的质变（旧版不到 2 小时就因失控被迫暂停，产出 68,000 次提交、提交速率约新版 70 倍，实为无效争抢）：</p>
+<div class="metrics" aria-label="Cursor 新旧 Swarm 在 SQLite 实验中的核心协调与代码质量对比">
+  <div class="metric"><strong>70,000+ → &lt;1,000</strong><span>Grok 4.5 合并冲突（旧 &lt;2h vs 新 4h）</span></div>
+  <div class="metric"><strong>7,771 → 47</strong><span>最热单文件冲突（旧被 1,173 Agent 争抢）</span></div>
+  <div class="metric"><strong>54 → 9</strong><span>Rust crate 数（旧版脑裂出 3 个 SQL 包）</span></div>
+  <div class="metric"><strong>64,305 → 9,908 行</strong><span>Fable 5 混合配置 100% 通过所需引擎代码</span></div>
+</div>
+<p>Opus 4.8 混合配置呈现相同压缩效应：旧框架用 <strong>19,013 行</strong>代码只拿到 <strong>97%</strong>，新框架仅用 <strong>4,645 行</strong>即达成 <strong>100%</strong>——协调失效不只浪费 token，更直接把代码库撑成几倍臃肿的重复实现。</p>
+
+<h2>模型经济学、规格即提示与工程边界</h2>
+<p>SQLite 实验最反直觉的商业发现来自四种配置（全 GPT-5.5、全 Grok 4.5、Opus 4.8 + Composer 2.5、Fable 5 + Composer 2.5）的账单拆解：<strong>不同模型组合最终都跑通了全部测试集，质量相近，总成本却相差近 8 倍</strong>。</p>
+<ul>
+  <li><strong>Worker 消耗 69%–90%+ token，混配低价执行模型后成本大头才转向 Planner</strong>：各次运行中 Worker 承担至少 <strong>69%</strong>、多数超过 <strong>90%</strong> 的 token。全程用前沿模型 GPT-5.5 总耗 <strong>$10,565</strong>（仅 Worker 就占 <strong>$9,373</strong>）；换成 Opus 4.8 规划 + Composer 2.5 执行后，总成本骤降至 <strong>$1,339</strong>（约 1/8）——Opus 仅耗极少 token 却占约三分之二账单，Composer 扛下绝大部分执行 token、整个集群仅花 <strong>$411</strong>。</li>
+  <li><strong>省 Planner 的 token 可能反而推高总账单</strong>：对比两组混合配置，Fable 5 单 token 价约是 Opus 4.8 两倍，但因规划 token 用得少、规划账单略低；结果下游 Worker 反而烧掉了数倍 token，总成本明显更贵。大型任务里真正稀缺的不是编码执行力，而是前沿规划器把模糊意图收敛成清晰无歧义子任务的能力——规划省下的小钱，会在被下游 Worker 集群放大的返工成本里加倍吐出来。</li>
+  <li><strong>抽象层级上移到「规格即提示（Specs as Prompts）」</strong>：工程师的工作单元正从代码行 → 代码块 → 文件/功能上移到规格说明，Swarm 则扮演「概率编译器」，把意图逐层编译展开成代码。Cursor 浏览器复盘直接印证了这种放大效应：初始指令只写「实现规范」，Agent 便扎进冷僻特性不顾优先级；没写性能超时与资源回收要求，就会留下死锁与内存泄漏；没声明依赖禁令，就会悄悄引入外部库充当脚手架。提示策略也随之变化：<strong>约束优于指令</strong>（「No TODOs」胜过「记得写完」）、<strong>具体区间优于模糊形容</strong>（「Generate 20-100 tasks」打破模型保守默认）、<strong>避免勾选清单式提示</strong>以防隐式压低未列事项优先级。</li>
+</ul>
+
+<p>把这两家一线实验放回日常工程现实里看，启动并发写入型 Agent Swarm 之前必须核对三条硬边界：</p>
+<div class="callout">
+  <p class="callout-title">并发编码 Swarm 的成立前提与重评条件</p>
+  <ul>
+    <li><strong>强规格与自动化对照基准是硬前提</strong>：C 编译器（GCC torture + GCC 在线对照基准）、SQLite（835 页手册 + 数百万条 <code>sqllogictest</code>）与浏览器规范都提供了客观且可高频自动验证的尺子。缺少这类单一尺子的存量业务代码库，很难直接平移这套并行写入范式。</li>
+    <li><strong>「跑通基准」不等于「可直接交付生产」</strong>：Anthropic 直言上述编译器性能短板且无人逐行审计的代码直接上线存在安全隐忧；Cursor 的浏览器原型与公开的 <code>minisqlite</code>（来自单 Opus 4.8 运行）同样尚未经过深度人工审计；为吞吐容忍稳态错误率，也必须额外维护绿分支快照与发布前清理链路。</li>
+    <li><strong>算力预算与底座改造成本门槛高</strong>：单次运行数千至两万美元 API 费用、数百并发的数 GB/s 磁盘 I/O 与自研 VCS 维护投入，使其目前主要对从零新建的基础软件（Greenfield）、批量漏洞挖掘、大规模补测试覆盖与合成训练数据生成具备性价比；随着底层模型跨文件协调能力提升（以及单模型成本下探），递归层级深度与重型自定义 VCS 的投入产出也需持续重评。</li>
+  </ul>
+</div>
+
+<a class="related-post" href="./multi-agent-antipatterns.html"><small>站内对照阅读 · 常规业务场景下的并行写冲突与群体失效</small><strong>多 Agent 反模式与工程护栏</strong></a>
+
+<blockquote class="notes">
+  <p><strong>延伸视角</strong></p>
+  <ul>
+    <li><strong>站内 Multi-Agent 三部曲分工</strong>：通用业务系统的拆分门槛、控制权拓扑与 A2A 协议见 <a href="./multi-agent-research.html">多 Agent 编排与协作边界</a>；常规软件工程中为何多数团队应坚持单线程写、用机械护栏替代纯 Prompt 约束以及大规模群体红队失效，见上方关联阅读；版本控制底座如何应对机器级合并吞吐（Scion / Piper），可对照 <a href="./monorepo-source-control.html">Agent 时代的 Monorepo 与版本控制</a>。</li>
+    <li><strong>非编码广度扇出的产品形态对照</strong>：Moonshot AI 推出的 <a href="https://www.kimi.ai/blog/agent-swarm">Kimi Agent Swarm</a> 同样使用 Swarm 命名，但其公开形态主打 K2.5 最多 100 个并行 Subagent、1,500+ 工具调用（提速 4.5×）的宽搜、百页综述合成与多视角评审，底层更贴近高并发只读扇出与汇总，而非本篇拆解的共享代码库高频并发写入。</li>
+  </ul>
+</blockquote>
+
+<div class="sources">
+  <p><strong>原文链接</strong></p>
+  <ul>
+    <li>Anthropic · <a href="https://www.anthropic.com/research/building-c-compiler">Building a C compiler with a team of parallel Claudes</a><span>（2026-02）</span></li>
+    <li>Cursor · <a href="https://cursor.com/blog/self-driving-codebases">Towards self-driving codebases</a><span>（2026-02）</span></li>
+    <li>Cursor · <a href="https://cursor.com/blog/agent-swarm-model-economics">Agent swarms and the new model economics</a><span>（2026-07）</span></li>
+  </ul>
+</div>

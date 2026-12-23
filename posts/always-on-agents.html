@@ -1,5 +1,5 @@
 <!--
-{"title":"常驻型 Agent 架构设计","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory"],"sources":["Anthropic"],"description":"消息或定时器唤醒 Agent，每轮执行结束后保存进度，休眠期间无需持续推理。"}
+{"title":"常驻型 Agent 架构设计","date":"2026-12-16","category":"Agent Infra","tags":["Runtime","Memory"],"sources":["Anthropic"],"description":"用 Inbox、Timers、Memory、Permissions 与 Outbox 五组件落地「平时休眠、事件唤醒」，并界定缓存成本、运行中新事件与外部幂等边界。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：模型判断力提升叠加长程任务降本（如 Opus 5.5 在长程编程基准上单任务成本比 Opus 5 降 78%，常规约降 40%），推动团队把对话式 Agent 改造成后台助理；但直接让普通 Agent 24 小时常驻空转既烧 token，又缺异步调度与无人值守护栏——Anthropic 据此总结了这套外围架构。</p>

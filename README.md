@@ -29,7 +29,7 @@
 
 首次发布时核实 `date`。日后实质扩写或纠正结论时，另填 `updated`，详见 [日期规则](WRITING.md#发布日期和更新时间)。首页可切换[最近更新](https://hongyu-lee.github.io/oreki-blog/?sort=updated)，归档按首次发布日期排列。
 
-将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。标题点明问题，摘要用 35–60 个字符补充具体机制、取舍或实验结论，详见 [写作规范第 2 节](WRITING.md)。`tags` 填 1–3 个技术主题，`sources` 单独列出原文署名机构并去重。详见 [分类与来源规则](WRITING.md#4-分类技术标签与文章来源)。首页可组合筛选，例如 [Cloudflare 的 Sandbox 文章](https://hongyu-lee.github.io/oreki-blog/?source=Cloudflare&tag=Sandbox)。旧版机构标签链接仍可使用。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
+将 `draft` 改为 `false` 或移除后，文章会出现在首页、搜索和归档。标题点明问题，摘要用 40–95 个字符说清拆解对象、核心机制与关键结论或边界，详见 [写作规范第 2 节](WRITING.md)。`tags` 填 1–3 个技术主题，`sources` 单独列出原文署名机构并去重。详见 [分类与来源规则](WRITING.md#4-分类技术标签与文章来源)。首页可组合筛选，例如 [Cloudflare 的 Sandbox 文章](https://hongyu-lee.github.io/oreki-blog/?source=Cloudflare&tag=Sandbox)。旧版机构标签链接仍可使用。移除示例图片标签或放入对应图片。也可以在元数据之后放入以 `<!doctype html>` 开头的完整页面，自行管理导航与样式。仅发布可信的 HTML 和脚本。
 
 修改 `site.json` 可替换站名、简介和媒体地址。
 

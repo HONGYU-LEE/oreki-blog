@@ -104,7 +104,7 @@ for(const file of readdirSync('posts').filter(f=>f.endsWith('.html'))){
   const built=readFileSync(resolve(root,'posts',file),'utf8');
 
   const descLen=[...(meta.description||'')].length;
-  assert(descLen>=35&&descLen<=60,`${file}: description length ${descLen} outside 35-60 chars`);
+  assert(descLen>=40&&descLen<=95,`${file}: description length ${descLen} outside 40-95 chars`);
 
   for(const key of ['tags','sources']){
     const values=meta[key];

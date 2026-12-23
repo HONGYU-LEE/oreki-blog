@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 上下文工程","date":"2026-12-17","updated":"2026-12-21","category":"Agent Infra","tags":["Context","Memory"],"sources":["Anthropic"],"description":"检索阶段补全分块背景或按需读取，会话内按成本选用清理与压缩，跨会话用外部笔记和离线 Dreaming 维护记忆。"}
+{"title":"Agent 上下文工程","date":"2026-12-17","updated":"2026-12-21","category":"Agent Infra","tags":["Context","Memory"],"sources":["Anthropic"],"description":"对抗 1M 窗口仍难逃的 Context Rot：串联检索补背景（失败率降 67%）、单会话清理/压缩/Subagent 权衡，及跨会话四层记忆与离线 Dreaming。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：随着模型上下文窗口从 200K 扩大到 1M、Agent 从单轮问答进入跨会话长程任务，Anthropic 在 2024–2026 年先后发布了检索增强（Contextual Retrieval）、上下文工程总纲、官方 API 实践指南与 Agent 记忆架构四份工程资料，系统梳理了上下文从检索、会话管理到跨会话记忆的完整方案。</p>

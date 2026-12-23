@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent Sandbox 冷启动优化","date":"2026-12-22","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["Vercel","Stripe","Cloudflare","E2B"],"description":"调度、网络、内存磁盘与工作区四层延迟：多租户靠快照懒加载压到亚秒级，巨型单仓用预热池将目标定在 10 秒内。"}
+{"title":"Agent Sandbox 冷启动优化","date":"2026-12-22","category":"Agent Infra","tags":["Sandbox","Runtime"],"sources":["Vercel","Stripe","Cloudflare","E2B"],"description":"拆解调度、网络、内存磁盘与工作区四层耗时：对照 Cloudflare（P50 648 ms）与 E2B 快照懒加载，及 Stripe 巨型单仓预热池（10 秒目标）边界。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：选定容器或 microVM 隔离边界之后，面向传统长驻服务的容器平台往往难以匹配 Agent 的按任务创建、短时运行与跨天休眠模式——等待调度、启动内核、拉取镜像和克隆仓库的耗时动辄数秒到数分钟。Vercel、Stripe、Cloudflare 与 E2B 在 2026 年公开的架构资料，分别对应多租户云端工作区与巨型企业单仓两类典型负载。</p>

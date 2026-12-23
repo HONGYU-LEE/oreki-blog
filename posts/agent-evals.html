@@ -1,5 +1,5 @@
 <!--
-{"title":"Agent 评估与线上验证体系","date":"2026-12-21","category":"Agent Infra","tags":["Eval","Observability"],"sources":["Anthropic"],"description":"组合代码与模型评分器做评测，用统计校准与环境隔离控制噪声，再借 OpenTelemetry 与影子流量验证线上边界。"}
+{"title":"Agent 评估与线上验证体系","date":"2026-12-21","category":"Agent Infra","tags":["Eval","Observability"],"sources":["Anthropic"],"description":"98% 测试通过不等于线上一致：串起开发期能力/安全评测、评分器与统计环境校准、OTel 追踪及影子流量比对，并界定饱和与投产边界。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：随着模型自主写代码和调用工具的能力迅速增强，生成结果的成本大幅下降，如何可靠地验证结果是否正确成了新的瓶颈。Anthropic 在 2026 年先后发布了 Agent 评测方法论、容器环境噪声量化、Claude Platform 原生 OpenTelemetry 追踪、安全评测方法论以及 Python 到 Rust 的生产流量验证实践五份资料，串起了从开发期到线上运行的完整评估体系。</p>

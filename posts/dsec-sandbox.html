@@ -1,5 +1,5 @@
 <!--
-{"title":"大规模 Agentic RL 的 Sandbox 架构","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Sandbox","RL"],"sources":["Moonshot AI","DeepSeek"],"description":"对比 AgentENV 开源栈与 DSec 自研栈：借按需分层存储、冷页回收与增量分叉压低稀疏负载成本。"}
+{"title":"大规模 Agentic RL 的 Sandbox 架构","date":"2026-12-16","updated":"2026-12-23","category":"Agent Infra","tags":["Sandbox","RL"],"sources":["Moonshot AI","DeepSeek"],"description":"对比 AgentENV（OverlayBD/S3、COW 分叉）与 DSec（3FS/EROFS、CPU 隔离）：借按需分层与冷页回收扛住十万级稀疏 RL 并发并界定自研门槛。"}
 -->
 <blockquote class="context">
   <p><strong>背景</strong>：面向在线编码助手的 Serverless Sandbox 追求单实例秒级响应，而大规模离线 <strong>Agentic RL 训练与评测</strong>面对的是截然不同的工程约束——单次任务突发拉起数万个有状态环境、镜像库远超单机磁盘、实例绝大部分时间在等模型推理、且强化学习奖励驱动下的模型会主动寻找环境漏洞作弊。2026 年先后公开的 <strong>AgentENV</strong>（清华大学 MADSys Lab 与 Moonshot AI 联合开源，支撑 Kimi K3 训练）与 <strong>DSec</strong>（DeepSeek 内部底座，支撑 V3.2–V4.1 训练），分别给出了开源通用栈与垂直自研栈两套大规模生产蓝本。</p>
